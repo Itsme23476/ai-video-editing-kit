@@ -109,7 +109,7 @@ Only for a member who has warmed-up sending addresses in Instantly and says they
 - **Before step 5, stop.** On this method there is no draft the member reads before it goes out: step 5 hands the YouTuber to Instantly, and Instantly sends. So after the samples are made and the drafts are filled, give the member the one-minute check for each sample and wait. Run step 5 only when they say the samples are fine ("send them to Instantly"), and leave out any sample they did not pass.
 - Step 5: `deliver.py all` uploads each sample to Drive and puts the YouTuber into the campaign with their name, niche, video title, sample link and topic. It refuses if the campaign is not launched or is paused. A launched campaign that has nobody left to write to shows as "Completed" in Instantly: that still counts as launched, and it sends again by itself once a YouTuber is added. Instantly emails are plain text with the link, without the preview picture. Follow-ups for older Gmail emails still land in Gmail as reply drafts.
 
-Then `sent all` as always. Replies to Instantly emails arrive in Instantly's inbox (Unibox), not in Gmail: the member writes them in the `reply` column of the list, so nobody gets written to twice.
+Then run `sent all` yourself right away: on this method there is nothing left for the member to send, so the hand-over is the moment it counts as sent. Replies to Instantly emails arrive in Instantly's inbox (Unibox), not in Gmail: the member writes them in the `reply` column of the list, so nobody gets written to twice.
 
 ## The rules the tool keeps
 
