@@ -1,6 +1,6 @@
 # AI video editing kit
 
-Two tools for Claude Code, on Windows and Mac:
+Two tools for Claude Code:
 
 - **sample-maker**: give it a YouTube link and it makes a 30-second edit of that video in the style of the channel. It also plans your emails for the day and writes the drafts. It never sends anything.
 - **youtuber-finder**: give it your niche and it makes a list of YouTubers to email.
