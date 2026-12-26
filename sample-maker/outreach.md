@@ -104,6 +104,7 @@ Only for a member who has warmed-up sending addresses in Instantly and says they
 
 - Step 1: `today` plans 25 new YouTubers (or the member's number, `today 10`), all "from instantly".
 - Step 4: each new draft has one more line on top, `Topic for follow-up 1: [topic]`. Fill it with what their video is about, in a few plain words. Fill `[Name]`, `[niche]` and `[Your name]` as always and change nothing else: the tool reads the values out of the draft and refuses a draft whose sentences were changed.
+- **Before step 5, stop.** On this method there is no draft the member reads before it goes out: step 5 hands the YouTuber to Instantly, and Instantly sends. So after the samples are made and the drafts are filled, give the member the one-minute check for each sample and wait. Run step 5 only when they say the samples are fine ("send them to Instantly"), and leave out any sample they did not pass.
 - Step 5: `deliver.py all` uploads each sample to Drive and puts the YouTuber into the campaign with their name, niche, video title, sample link and topic. It refuses if the campaign is not launched. Instantly emails are plain text with the link, without the preview picture. Follow-ups for older Gmail emails still land in Gmail as reply drafts.
 
 Then `sent all` as always. Replies to Instantly emails arrive in Instantly's inbox (Unibox), not in Gmail: the member writes them in the `reply` column of the list, so nobody gets written to twice.
