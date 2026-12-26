@@ -22,8 +22,20 @@ html,body{width:1920px;height:1080px;overflow:hidden;background:#000}
 .bigw.front{z-index:6;text-shadow:0 8px 0 rgba(0,0,0,.25),0 16px 40px rgba(0,0,0,.6)}
 .cap{position:absolute;left:50%;top:800px;z-index:7;white-space:nowrap;font-family:var(--heavy);font-size:108px;font-weight:900;letter-spacing:-.04em;line-height:1.2;color:#fff;text-shadow:0 6px 0 rgba(0,0,0,.28),0 10px 36px rgba(0,0,0,.7);opacity:0}
 .cap .kw{background:var(--accent);color:var(--ink);padding:0 .16em;margin:0 .04em;border-radius:.13em;text-shadow:none}
+/* a caption look taken from a reference video (style.json: caption_case, caption_highlight, caption_weight) */
+.caption_case-upper .cap{text-transform:uppercase}
+.caption_case-lower .cap{text-transform:lowercase}
+.caption_weight-bold .cap{font-family:var(--ui);font-weight:800;letter-spacing:-.02em}
+.caption_highlight-colour .cap .kw{background:none;color:var(--accent);padding:0;margin:0}
+.caption_highlight-none .cap .kw{background:none;color:inherit;padding:0;margin:0}
+/* a screen recording full screen: its captions sit on a plate, so they read over any page */
+.cap.plate{font-size:66px;padding:3px 28px 8px;border-radius:22px;background:color-mix(in srgb,var(--bg) 95%,transparent);color:var(--text);text-shadow:none;border:3px solid var(--accent);box-shadow:0 14px 44px rgba(0,0,0,.35)}
 .tag{position:absolute;left:64px;top:56px;z-index:7;padding:12px 30px;border-radius:40px;background:var(--accent);color:var(--ink);font-size:48px;font-weight:800;letter-spacing:-.02em;white-space:nowrap;opacity:0}
 .tag .kw{color:inherit}
+.patch{position:absolute;overflow:hidden;z-index:1}
+.patch canvas{position:absolute;filter:blur(30px)}
+.camfix{position:absolute;overflow:hidden;z-index:5}
+.camfix img{position:absolute;left:0;top:0;width:1920px;height:1080px;max-width:none;transform-origin:0 0}
 /* boards */
 .win{position:absolute;border-radius:44px;overflow:hidden;background:#000;border:4px solid var(--accent);box-shadow:0 30px 90px rgba(0,0,0,.45)}
 #pip{position:absolute;left:1536px;top:696px;width:336px;height:336px;border-radius:84px;overflow:hidden;z-index:20;background:#111;border:4px solid var(--accent);box-shadow:0 20px 60px rgba(0,0,0,.4)}

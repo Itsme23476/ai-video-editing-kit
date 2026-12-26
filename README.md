@@ -2,7 +2,7 @@
 
 Two tools for Claude Code:
 
-- **sample-maker**: give it a YouTube link and it makes a 30-second edit of that video in the style of the channel. It also plans your emails for the day and writes the drafts. It never sends anything.
+- **sample-maker**: makes a 30-second edit of a YouTuber's own video in the style of their channel. It also runs your day from your list: it makes the samples, puts them in your Google Drive and writes each email as a draft in your Gmail. It never sends anything.
 - **youtuber-finder**: give it your niche and it makes a list of YouTubers to email.
 
 ## Install
@@ -15,8 +15,13 @@ Install the kit from https://github.com/Itsme23476/ai-video-editing-kit into thi
 
 ## Use
 
-- `make a sample for [YouTube link]`
-- `who do I email today?`
-- `sent all`
+Say these in Claude Code, in your agency folder:
+
+- `connect my Google Drive and my Gmail` (once; it uses the free plan of Composio, and you allow Google in your browser)
+- `take five of these channels and make the sample videos` (any number; the samples land in your Drive, the emails in your Gmail as drafts)
+- `sent all` (after you pressed Send yourself)
+- `make a sample for [YouTube link]` (one video, without the list)
+
+You can name reference videos ("in the style of this one"): Claude looks at them first and tells you what it took from them.
 
 The finder needs a free YouTube key. The steps are in [youtuber-finder/README.md](youtuber-finder/README.md).

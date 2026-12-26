@@ -1,13 +1,16 @@
 // engine.js: builds the sample's scenes from window.D_ (written by "sample.py build") and gives the renderer seek(t).
+// The footage is a person talking to the camera ('face'), a screen recording with or without a small camera ('screen'), or both in turn.
 // Every time below is in seconds of the finished sample. Camera frames are work/cam/00001.jpg onward, D.tf a second.
-const D = window.D_, S = document.getElementById('stage'), F = D.face; let NOW = 0, pending = [];
+const D = window.D_, S = document.getElementById('stage'), F = D.face, C = D.cam; let NOW = 0, pending = [];      // F: the face in a talking-head frame. C: the camera box in a screen-recording frame. Either may be missing
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)), lerp = (a, b, p) => a + (b - a) * p, prog = (t, t0, d) => clamp((t - t0) / d);
-const easeO = p => 1 - Math.pow(1 - p, 4), back = p => { const q = p - 1; return 1 + q * q * (2.4 * q + 1.4); };
+const easeO = p => 1 - Math.pow(1 - p, 4), back = p => { const q = p - 1; return 1 + q * q * (2.4 * q + 1.4); }, smooth = p => p < .5 ? 4 * p * p * p : 1 - Math.pow(2 - 2 * p, 3) / 2;
 const pad = (n, k) => String(n).padStart(k, '0');
 window.TOTAL = D.total; window.SFX = []; const snd = (t, k) => SFX.push({ t: +(+t).toFixed(3), k });
 function setSrc(img, src) { if (img.getAttribute('src') !== src) { img.src = src; pending.push(img.decode().catch(() => {})); } }
 const frame = () => pad(clamp(Math.floor(NOW * D.tf + 1e-6) + 1, 1, D.ncam), 5);
 const camSrc = () => `work/cam/${frame()}.jpg`, maskSrc = () => `work/amask/${frame()}.png`;
+// what the footage is at this moment: 'face' (a person talking to the camera) or 'screen' (a screen recording). D.kinds = [[first frame, kind], ...]
+const kindNow = () => { const f = Math.floor(NOW * D.tf + 1e-6); let k = D.kinds[0][1]; for (const [f0, kk] of D.kinds) { if (f0 > f) break; k = kk; } return k; };
 function el(tag, cls, parent, html) { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; (parent || S).append(e); return e; }
 function place(e, x, y, w, h) { e.style.left = x + 'px'; e.style.top = y + 'px'; if (w != null) e.style.width = w + 'px'; if (h != null) e.style.height = h + 'px'; return e; }
 const esc = s => String(s ?? '').replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
@@ -15,11 +18,15 @@ const mark = s => esc(s).replace(/\[([^\]]+)\]/g, '<span class="kw">$1</span>');
 const width = e => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect().width; };
 function fit(e, maxW, min = 22) { let s = parseFloat(getComputedStyle(e).fontSize); while (width(e) > maxW && s > min) { s -= 2; e.style.fontSize = s + 'px'; } return s; }
 
-// the cut footage inside a box, cropped around the face: fw = the share of the box width the face takes, cy = where the face sits (0 top, 1 bottom)
-function live(parent, w, h, { fw = .3, cy = .42 } = {}) {
-  const i = el('img', 'live', parent), sc = Math.max(w / 1920, h / 1080, (w * fw) / F.w);
-  i.style.transform = `translate(${clamp(w / 2 - F.x * sc, w - 1920 * sc, 0)}px,${clamp(h * cy - F.y * sc, h - 1080 * sc, 0)}px) scale(${sc})`;
-  return () => setSrc(i, camSrc());
+// the cut footage inside a box. A talking-head frame is cropped around the face (fw = the share of the box width the face takes, cy = where it sits: 0 top, 1 bottom);
+// a screen-recording frame is cropped to its camera box, a little inside its edge. kind: fixed for the box, or left out to follow the footage
+function live(parent, w, h, { fw = .3, cy = .42 } = {}, kind) {
+  const i = el('img', 'live', parent), r0 = parseFloat(getComputedStyle(parent).borderTopLeftRadius) || 0; let last = '';
+  return () => { const k = kind || kindNow(); setSrc(i, camSrc()); if (k === last) return; last = k;
+    if (k === 'screen') { const sc = Math.max(w / (C.w * .9), h / (C.h * .9));
+      i.style.transform = `translate(${w / 2 - (C.x + C.w / 2) * sc}px,${h / 2 - (C.y + C.h / 2) * sc}px) scale(${sc})`; parent.style.borderRadius = Math.min(w / 2, Math.max(r0, (C.r || 0) * sc)) + 'px'; }
+    else { const sc = Math.max(w / 1920, h / 1080, (w * fw) / F.w);
+      i.style.transform = `translate(${clamp(w / 2 - F.x * sc, w - 1920 * sc, 0)}px,${clamp(h * cy - F.y * sc, h - 1080 * sc, 0)}px) scale(${sc})`; parent.style.borderRadius = ''; } };
 }
 // a card or tile arriving: a little larger, settles, a ring fades around it
 function pop(e, t, t0, from = 1.22) {
@@ -34,6 +41,10 @@ function title(r, up, txt, t0, cls = 'ttl') {
   up(t => ws.forEach((w, i) => { const p = easeO(prog(t, t0 + i * .05, .38)); w.style.opacity = clamp(p * 1.5); w.style.transform = `translateY(${((1 - p) * 26).toFixed(1)}px)`; w.style.filter = p < .99 ? `blur(${((1 - p) * 6).toFixed(1)}px)` : 'none'; }));
   return h;
 }
+const mkCaps = (s, r, cls, maxW) => (s.caps || []).map(([tc, txt], i, arr) => { const c = el('div', cls, r, mark(txt)); fit(c, maxW, 48); snd(tc, 'pop'); return { c, tc, end: arr[i + 1] ? arr[i + 1][0] : 1e9 }; });
+const showCaps = (caps, t) => caps.forEach(({ c, tc, end }) => { const on = t >= tc && t < end; c.style.display = on ? 'block' : 'none'; if (on) { c.style.opacity = clamp(prog(t, tc, .1) * 1.2); c.style.transform = `translateX(-50%) scale(${lerp(1.18, 1, easeO(prog(t, tc, .22))).toFixed(4)})`; } });
+function mkTag(s, r, right) { if (!s.tag) return () => {}; const tag = el('div', 'tag', r, mark(s.tag[1])); if (right) { tag.style.left = 'auto'; tag.style.right = '64px'; } snd(s.tag[0], 'pop');
+  return t => { const p = easeO(prog(t, s.tag[0], .35)); tag.style.opacity = clamp(p * 2); tag.style.transform = `translateX(${((1 - p) * (right ? 90 : -90)).toFixed(1)}px)`; }; }
 const SC = [];
 function scene(s, cls, pip, build) { const root = el('div', 'scene ' + cls), o = { from: s.from, to: s.to, root, ups: [], pip }; SC.push(o); if (s.from > 0) snd(s.from, 'swipe'); build(root, f => o.ups.push(f)); }
 // a board in the channel's colours: it settles in and keeps drifting, the speaker stays in the bubble
@@ -65,22 +76,36 @@ const TYPES = {
       if (s.mask) { cv = el('canvas', '', box); cv.width = 1920; cv.height = 1080; g = cv.getContext('2d'); }
       big = t => { const p = easeO(prog(t, tb, .4)); holder.style.opacity = clamp(prog(t, tb, .25)); holder.style.transform = `translateY(${((1 - p) * 150).toFixed(1)}px) scale(${lerp(.95, 1, p).toFixed(4)})`; if (cv) cv.style.display = t >= tb - .1 ? 'block' : 'none'; };
     }
-    const caps = (s.caps || []).map(([tc, txt], i, arr) => { const c = el('div', 'cap', r, mark(txt)); fit(c, 1700, 48); snd(tc, 'pop'); return { c, tc, end: arr[i + 1] ? arr[i + 1][0] : 1e9 }; });
-    let tag = null; if (s.tag) { tag = el('div', 'tag', r, mark(s.tag[1])); snd(s.tag[0], 'pop'); }
+    const caps = mkCaps(s, r, 'cap', 1700), tag = mkTag(s, r);
     up(t => { setSrc(im, camSrc()); let z = 1; zs.forEach(([tz, zz]) => { z = lerp(z, Math.max(1, zz), easeO(prog(t, tz, .14))); });
       box.style.transform = `scale(${(z * (1 + .03 * prog(t, s.from, s.to - s.from))).toFixed(4)})`;
       if (big) big(t);
       if (cv && t >= s.big[0] - .1) { setSrc(camI, camSrc()); setSrc(mI, maskSrc());                 // the person again, on top of the word
         pending.push(Promise.all([camI.decode().catch(() => {}), mI.decode().catch(() => {})]).then(() => { g.globalCompositeOperation = 'source-over'; g.clearRect(0, 0, 1920, 1080);
           g.drawImage(mI, 0, 0, 1920, 1080); g.globalCompositeOperation = 'source-in'; g.drawImage(camI, 0, 0, 1920, 1080); })); }
-      caps.forEach(({ c, tc, end }) => { const on = t >= tc && t < end; c.style.display = on ? 'block' : 'none'; if (on) { c.style.opacity = clamp(prog(t, tc, .1) * 1.2); c.style.transform = `translateX(-50%) scale(${lerp(1.18, 1, easeO(prog(t, tc, .22))).toFixed(4)})`; } });
-      if (tag) { const p = easeO(prog(t, s.tag[0], .35)); tag.style.opacity = clamp(p * 2); tag.style.transform = `translateX(${((1 - p) * -90).toFixed(1)}px)`; }
+      showCaps(caps, t); tag(t);
     }); }); },
-  // the speaker in a window on one side, a headline and up to four points (or one number) on the other
-  split(s) { scene(s, 'board', false, (r, up) => { const left = s.side !== 'right', g = el('div', 'grp', r), cx = left ? 960 : 90, cw = 870;
-    const win = place(el('div', 'win', g), left ? 80 : 1040, 110, 800, 860), lv = live(win, 800, 860, { fw: .36, cy: .4 });
+  // a screen recording as it is, screen and camera: a smooth zoom toward a point of the screen, captions on a plate that never sits on the camera box (D.spot), a tag.
+  // The camera stays where it is while the screen zooms under it: a still copy of its box lies on top, and in the zoomed picture the box is painted over with the screen next to it
+  screen(s) { scene(s, 'full', false, (r, up) => {
+    const box = el('div', 'fshot', r), im = el('img', '', box), zs = (s.zoom || []).slice().sort((a, b) => a[0] - b[0]), P = D.spot; box.style.transformOrigin = '0 0'; zs.forEach(z => snd(z[0], 'swipe'));
+    const caps = mkCaps(s, r, 'cap plate', P.w - 90), tag = mkTag(s, r, P.tag === 'right'); caps.forEach(({ c }) => { c.style.left = P.cx + 'px'; c.style.top = P.top + 'px'; });
+    let still = () => {};
+    if (C && zs.some(z => z[1] > 1)) { const m = 8, x = Math.max(0, C.x - m), y = Math.max(0, C.y - m), w = Math.min(1920, C.x + C.w + m) - x, h = Math.min(1080, C.y + C.h + m) - y;
+      const hole = place(el('div', 'patch', box), x, y, w, h), cv = place(el('canvas', '', hole), -.2 * w, -.2 * h, 1.4 * w, 1.4 * h), g = cv.getContext('2d'), sx = C.x + C.w / 2 < 960 ? Math.min(1912, x + w + 4) : Math.max(0, x - 12); cv.width = 8; cv.height = h;      // 8 px of screen beside the box, stretched over it and blurred
+      const top = place(el('div', 'camfix', r), x, y, w, h), ti = el('img', '', top); ti.style.transform = `translate(${-x}px,${-y}px)`; if (C.r) top.style.borderRadius = hole.style.borderRadius = (C.r + m) + 'px';
+      still = () => { setSrc(ti, camSrc()); pending.push(im.decode().catch(() => {}).then(() => g.drawImage(im, sx, y, 8, h, 0, 0, 8, h))); }; }
+    up(t => { setSrc(im, camSrc()); still(); let z = 1, tx = 0, ty = 0;                                   // zoom z about the point (x, y) = scale z, then move by (1 - z) * (x, y)
+      zs.forEach(([tz, zz, x, y]) => { const p = smooth(prog(t, tz, .5)), z2 = Math.max(1, zz); z = lerp(z, z2, p); tx = lerp(tx, (1 - z2) * x, p); ty = lerp(ty, (1 - z2) * y, p); });
+      box.style.transform = `translate(${tx.toFixed(2)}px,${ty.toFixed(2)}px) scale(${z.toFixed(4)})`; showCaps(caps, t); tag(t);
+    }); }); },
+  // the speaker in a window on one side, a headline and up to four points (or one number) on the other. From a screen recording the window is the camera box, at most 1.8 times its size
+  split(s) { scene(s, 'board', false, (r, up) => { const left = s.side !== 'right', g = el('div', 'grp', r), cx = left ? 960 : 90, cw = 870, scr = s.kind === 'screen';
+    const k = scr ? Math.min(1.8, 800 / (C.w * .9), 860 / (C.h * .9)) : 1, ww = scr ? C.w * .9 * k : 800, wh = scr ? C.h * .9 * k : 860;
+    const win = place(el('div', 'win', g), (left ? 80 : 1040) + (800 - ww) / 2, 110 + (860 - wh) / 2, ww, wh), lv = live(win, ww, wh, { fw: .36, cy: .4 }, s.kind);
     up(t => { lv(); win.style.transform = `translateX(${((1 - easeO(prog(t, s.from, .4))) * (left ? -70 : 70)).toFixed(1)}px) scale(${(1 + .02 * prog(t, s.from, s.to - s.from)).toFixed(4)})`; });
     const ttl = title(g, up, s.title, s.from + .05, 'ttl side'); let y = 190; if (ttl) { place(ttl, cx, 120, cw); y = 120 + ttl.offsetHeight + 60; }
+    if (scr) { const n = (s.items || []).length, bh = y - 120 + (n ? n * 168 - 24 : 420), dy = Math.max(0, 540 - bh / 2 - 120); y += dy; if (ttl) ttl.style.top = (120 + dy) + 'px'; }      // beside the smaller window the list sits at mid-height
     const items = (s.items || []).map(([ti, txt], i) => { const row = place(el('div', 'row', g, `<b>${i + 1}</b><span>${mark(txt)}</span>`), cx, y + i * 168, cw); fit(row.querySelector('span'), cw - 180, 26); snd(ti, 'pop'); return [row, ti]; });
     up(t => items.forEach(([row, ti], i) => { const p = easeO(prog(t, ti, .32)); row.style.opacity = clamp(p * 2); row.style.transform = `translateX(${((1 - p) * 90).toFixed(1)}px)`; row.classList.toggle('on', t >= ti && (!items[i + 1] || t < items[i + 1][1])); }));
     if (s.number) { const [tn, val, pre, suf] = s.number, v = place(el('div', 'num side', g), cx, y + 10, cw); counter(v, up, val, tn, pre, suf); snd(tn, 'pop'); v.innerHTML = `<i>${esc(pre || '')}</i>${typeof val === 'number' ? val.toLocaleString('en-US') : esc(val)}<i>${esc(suf || '')}</i>`; fit(v, cw, 90);
@@ -115,6 +140,7 @@ D.scenes.forEach(s => TYPES[s.type](s));
 const pip = el('div', '', S); pip.id = 'pip'; const pipLive = live(pip, 336, 336, { fw: .46, cy: .46 });
 window.seek = async t => { NOW = t; pending = []; let showPip = false;
   for (const s of SC) { const on = t >= s.from && t < s.to; s.root.style.display = on ? 'block' : 'none'; if (on) { s.ups.forEach(f => f(t)); showPip = s.pip; } }
+  if (showPip && !(kindNow() === 'screen' ? C : F)) showPip = false;                               // a screen recording without a camera: no bubble
   pip.style.display = showPip ? 'block' : 'none'; if (showPip) pipLive();
   await Promise.race([Promise.all(pending), new Promise(r => setTimeout(r, 3000))]); };
 window.ready = Promise.resolve().then(() => seek(0)).then(() => ({}));

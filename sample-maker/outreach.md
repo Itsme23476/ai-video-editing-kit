@@ -1,6 +1,6 @@
 # Sending and follow-ups
 
-`tools/outreach.py` reads the member's list (`youtubers.csv`, from the finder) and says who gets an email today, from which Gmail address, and writes the drafts. **It never sends anything.** The member reads each draft and sends it from Gmail.
+`tools/outreach.py` reads the member's list (`youtubers.csv`, from the finder) and says who gets an email today, from which Gmail address, which video each sample is cut from, and writes the drafts. **It never sends anything.** `tools/deliver.py` then puts the samples in the member's Google Drive and the emails in their Gmail as drafts. The member reads each draft and presses Send.
 
 Run it in the folder that holds the list. On Windows write `python` in place of `python3`.
 
@@ -12,25 +12,68 @@ python3 "<folder of this guide>/tools/outreach.py" addresses you@gmail.com secon
 
 Ask the member which Gmail addresses they **already use**. One is fine. Never suggest making a new Gmail for this.
 
+**Connect Google Drive and Gmail** (the member says "connect my Google Drive and my Gmail"). The samples go to the member's own Drive and the emails become drafts in their own Gmail through the Composio command line. Do this once:
+
+1. `python3 "<folder of this guide>/tools/deliver.py" check` says what is missing.
+2. No `composio` command yet: ask the member, then install it. Mac: `curl -fsSL https://composio.dev/install | sh`. Windows, in PowerShell: `irm https://raw.githubusercontent.com/ComposioHQ/composio/next/install.ps1 | iex`. Composio calls its Windows version experimental: if it does not install, say so plainly and use the by-hand way at the end of this guide. After installing, the command is found in a new terminal.
+3. `composio login`: the browser opens. The member makes a free Composio account or signs in. The free plan needs no card.
+4. `composio link googledrive`, then `composio link gmail`: the browser opens Google's page each time. The member picks the Gmail address they send from and allows it. A second sending address: `composio link gmail --alias second`.
+5. `check` again: Drive and Gmail must both say connected, and the Gmail address it shows must be one of the member's sending addresses.
+
+Never sign in for the member and never type a password or a code for them. The tool can only create drafts. Nothing in it sends an email.
+
 ## Every day
 
-**1. `today`** prints the plan and writes one draft per email into `outbox/<date>/`. Follow-ups come first, then the new emails.
+The member starts the day with one sentence: "who do I email today?", or with a number, "take five of these channels and make the sample videos", "do ten". From there you run steps 1 to 3 **without asking anything**: no link, no go-ahead per sample. The list has every YouTuber's latest video; the samples are made from those.
 
-**2. For every new email:** make the sample for that YouTuber first (the steps in `SKILL.md`).
+**1. `today`** or **`today 10`** (the member's number) prints the plan and writes one draft per email into `outbox/<date>/`. Follow-ups come first, then the new emails. Every new email shows the video its sample is cut from and the folder the sample goes in:
 
-**3. The member puts the sample in their own Google Drive,** in a folder called `samples`, and shares the file so anyone with the link can view it. The link has to open for someone who is not signed in: open it in a private window to be sure. The email carries that link.
+```
+ 1. new   from you@gmail.com   to them@mail.com   Their Channel
+      sample from https://www.youtube.com/watch?v=...  in  samples/Their-Channel
+```
 
-**4. Fill the parts in `[brackets]` of the draft:**
+Without a number it plans 5 new YouTubers for each address. With a number it plans that many. If the number is over the daily limit, the tool says so in a NOTE: tell the member that sentence as it is, and go on with what is planned.
+
+**2. Make the sample of every new email, one after another,** in the order of the plan:
+- Run `doctor` once, before the first sample. Only if something is MISSING do you stop and tell the member.
+- For each new email: make the folder from its line (`samples/Their-Channel`), work in it, and follow `SKILL.md` from step 2, with the link from its line. When the sample is finished, go straight on to the next one.
+- **A video that step 3 of `SKILL.md` stops on** (already heavily edited, two people talking): do not stop the day. Run `skip 2 already heavily edited` with that email's number and the reason in a few words. The tool marks that YouTuber in the list and prints the next YouTuber of the list in its place, with the same number. Make that one's sample.
+- **YouTube refuses a download:** stop making samples for today (the next download would be refused too) and go to step 3 with what is ready. Do not `skip` that YouTuber: nothing is wrong with the channel.
+- A sound check that still fails after the one repair of `SKILL.md`, step 9: leave the sample, it is named in the summary.
+- **If the member named reference videos** ("in the style of..."): run the `reference` step of `SKILL.md` in the first sample's folder, and use the same numbers and caption look for every sample of the day. Do not download the references again for each sample.
+
+**3. `samples`** prints the day's summary and writes `outbox/<date>/samples.json`, the hand-over for the next step: for every new email its number, the channel, the address it goes to, the address it goes from, its draft, and the full paths of `sample.mp4`, `preview.gif` and `still.jpg`.
+
+Then tell the member, short and plain: how many samples are ready and the folder they are in (`samples/`), which YouTubers were skipped and why, any sound check that failed, and that nobody has listened: they do the one-minute check of `SKILL.md` on each sample before anything goes out.
+
+## After the samples: Drive and drafts
+
+Still without asking, right after step 3:
+
+**4. Fill each new draft** in `outbox/<date>/`:
 - `[Name]`: the person's first name, only when the channel plainly shows it. If you are not sure, ask the member.
 - `[niche]`: what their videos are about, in two or three plain words.
-- `[video title]`: the title of the video the sample was cut from.
-- `[preview and link]`: `preview.gif` from the sample folder, and the Drive link.
-- `[Your name]`: the member's name.
+- `[Your name]`: the member's first name. Ask once if you do not know it.
+- The title of the video is already in the draft: it is the video the sample was cut from.
 - `[topic]` (follow-up 1 only): what their latest video is about, from the "Their latest video" line. Check on their channel that it is still their latest.
+- Leave `[preview and link]` as it is. The next step fills it.
 
 Change nothing else. The wording is fixed. The subject is **Partnership**.
 
-**5. The member checks the email.** It has to answer four questions in a few seconds:
+**5. `python3 "<folder of this guide>/tools/deliver.py" all`** For every finished sample in `samples.json` it:
+- uploads `sample.mp4` to the member's Google Drive, into the folder `samples` (made if it is not there),
+- opens the file for anyone with the link, and checks that the link opens for someone who is not signed in,
+- puts that link into the draft,
+- creates the email as a **draft** in the member's Gmail, from the address the plan names, with `preview.gif` attached.
+
+It stops on a draft that still has an empty `[part]` and names it: fill it and run `all` again; what is already done is not done twice. It never sends. If it says Drive or Gmail is not connected, do the connect step under "Once".
+
+After a fix to a sample: `python3 "<folder of this guide>/tools/deliver.py" one <draft file> <sample folder>` uploads the new file and makes a new draft. Tell the member to delete the older draft of that YouTuber.
+
+**6. Tell the member, short and plain:** how many drafts are in their Gmail and that nothing was sent, which YouTubers were skipped and why, any sound check that failed, and what is theirs to do: the one-minute check of `SKILL.md` on each sample (the link is in the draft), read each draft, press Send, then say "sent all".
+
+**The member checks the email.** It has to answer four questions in a few seconds:
 1. Who is this? (a video editor in their niche)
 2. Why is he writing? (he made something for this channel)
 3. Is there proof? (the sample)
@@ -38,18 +81,21 @@ Change nothing else. The wording is fixed. The subject is **Partnership**.
 
 Also: the right name, the right video title, and as short as it can be.
 
-**6. The member sends.** Each draft says which address it goes **From**. For a new email, the member opens Gmail signed in to that address, pastes To, Subject and the text into a new email, reads it once, and sends it. A follow-up goes as a reply to the first email, from the same address: the member opens that email in Sent, clicks Reply, pastes the text and sends. The subject stays "Re: Partnership", and the YouTuber sees the first email and the sample under it.
+**Follow-ups** are still sent by hand, as a reply: the tool writes the text, the member opens the first email in Sent, clicks Reply, pastes the text and sends, from the same address. The subject stays "Re: Partnership", and the YouTuber sees the first email and the sample under it.
 
-**7. `sent all`** (or `sent 1 3 4` for only those numbers) writes today's date and the "sent from" address into the list. Run it only for emails that really went out.
+**By hand, when the member does not use Composio:** they put each sample in a Drive folder called `samples`, share it so anyone with the link can view it, and paste To, Subject and the draft's text with that link and `preview.gif` into a new Gmail email.
+
+**`sent all`** (or `sent 1 3 4` for only those numbers) writes today's date and the "sent from" address into the list. Run it only for emails that really went out.
 
 ## The rules the tool keeps
 
 | Rule | Number |
 |---|---|
-| New emails a day, per address | 5 (two addresses: 10, the next five from the second one) |
+| New emails a day, per address | 5 (two addresses: 10, the next five from the second one). A number from the member takes its place, spread over the addresses |
 | Follow-up 1, 2, 3 | 3 days, 1 week and 3 weeks after the first email, then stop |
 | Most emails a day from one address, follow-ups included | 20 in its first month, 30 after. The month counts per address, from the day that address sends its first cold email |
 | When the limit is reached | follow-ups go first; the tool says so and holds the extra new emails for tomorrow |
 | A YouTuber who replied | no more follow-ups (anything typed in `reply` stops them) |
+| A YouTuber whose video gave no sample | marked in the list's `sample_skipped` column and not planned again. Empty that cell to plan them again |
 
 If the list is open in Excel when you log, the tool stops and changes nothing: close it and run the same command again.

@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
 """sample.py: one 30-second hyper-edited sample from one published YouTube video. Works the same on Windows and Mac.
+The video may be a person talking to the camera, a screen recording with a small camera box (or none), or both in turn.
 
 Run every command from the sample's own folder (one empty folder per YouTuber):
   python sample.py doctor          what is installed and what is missing
   python sample.py get URL|FILE    the video (1080p), its details, its thumbnail
-  python sample.py check           how edited the video is, its plain stretches, music under them
+  python sample.py check           what kind of video it is, how edited, its plain stretches, music under them
   python sample.py words [A B]     every word of a stretch with its time (default: the best plain stretch)
-  python sample.py style           the channel's own colours -> style.json
+  python sample.py style           the channel's own colours -> style.json  ("style reference": the colours of reference video 1 instead)
+  python sample.py reference URL|FILE [more]   optional: videos whose editing the sample should follow. Only looked at: how they cut, sheets of their frames
   python sample.py build           plan.py -> camera frames, cut voice, page.html; prints the timeline
   python sample.py stills          look1.jpg, look2.jpg: the page every half second, to check before the render
   python sample.py finish          render, sound, checks -> sample.mp4, preview.gif, still.jpg, report.json
   python sample.py preview         only the GIF and the still again, from the finished sample.mp4
+  python sample.py --check         the tool tests its own rules on made-up numbers (no video needed)
 SKILL.md next to the tools folder is the guide. scenes.md lists what plan.py can hold.
 """
 import difflib, importlib.util, json, math, os, re, shutil, subprocess, sys, time, urllib.request, wave
@@ -85,7 +88,7 @@ def doctor():
         v = run(['yt-dlp', '--version'], capture_output=True, text=True).stdout.strip(); m = re.match(r'(\d{4})\.(\d\d)\.(\d\d)', v)
         import datetime
         age = (datetime.date.today() - datetime.date(*map(int, m.groups()))).days if m else 0
-        rows.append(f"{'ok     ' if age <= 90 else 'OLD    '}  {'yt-dlp version':14s} {v}, {age} days old" + ('' if age <= 90 else ': YouTube often refuses old versions. Ask the person, then update it the way it was installed.'))
+        rows.append(f"{'ok     ' if age <= 90 else 'OLD    '}  {'yt-dlp version':14s} {v}, {age} days old" + ('' if age <= 90 else ': YouTube often refuses old versions. Carry on; if a download is refused, ask the person before updating it the way it was installed.'))
     if shutil.which('node'):
         v = run(['node', '--version'], capture_output=True, text=True).stdout.strip()
         row('node version', int(v.lstrip('v').split('.')[0]) >= 22, v, 'Node 22 or newer is needed (it has WebSocket built in)')
@@ -169,6 +172,17 @@ def music_label(E):
     return round(gap, 1), ('no music heard' if gap >= 24 else 'maybe quiet music' if gap >= 20 else 'music under the voice')
 
 
+def find_cam(G):
+    """a small camera in a screen recording: one small spot, away from the middle, where the picture keeps moving. -> its moving part (x, y, w, h) in the 1920x1080 frame, or None.
+    A calm speaker in a small box is not found (ponytail: motion only; the guide has the by-eye path for that)"""
+    A = (np.abs(np.diff(G, axis=0)) > 6).mean(0); hot = A > max(.5 * float(A.max()), 3 * float(np.median(A))); ys, xs = np.nonzero(hot)
+    if not len(xs): return None
+    y0, y1, x0, x1 = int(ys.min()), int(ys.max()) + 1, int(xs.min()), int(xs.max()) + 1; cx, cy = (x0 + x1) / 2 / G.shape[2], (y0 + y1) / 2 / G.shape[1]
+    ok = A[hot].mean() >= .3 and hot.mean() <= .15 and hot.sum() >= .5 * (y1 - y0) * (x1 - x0) and (abs(cx - .5) > .22 or cy > .68)
+    k = 1920 // G.shape[2]
+    return (x0 * k, y0 * k, (x1 - x0) * k, (y1 - y0) * k) if ok else None
+
+
 def check():
     src = source()['file']; dur = duration(src); cap = min(dur, 1500.0); step = max(5, math.ceil(cap / 60))
     tmp = W / 'tmp'; shutil.rmtree(tmp, ignore_errors=True); tmp.mkdir(parents=True)
@@ -187,6 +201,11 @@ def check():
     c = np.r_[0, np.abs(np.diff(G, axis=0)).mean((1, 2))]
     jump = c > max(10.0, 5 * float(np.median(c)))               # a cut to another picture, or something big appearing
     loose = d < T_LOOSE
+    cam = find_cam(G); there = np.zeros(n, bool)
+    if cam:                                                                       # a screen recording: "plain" = the camera sits in its box, whatever page the screen shows
+        x0, y0, w0, h0 = [v // 30 for v in cam]; B = G[:, y0:y0 + h0, x0:x0 + w0]; db = np.abs(B - np.median(B[::max(1, n // 400)], 0)).mean((1, 2))
+        there = np.convolve(np.pad((db < min(45.0, max(25.0, 2.2 * float(np.median(db))))).astype(np.float32), 5, 'edge'), np.ones(11) / 11, 'valid') > .5
+        loose = loose | there
     runs, i = [], 0
     while i < n:
         if loose[i]:
@@ -200,25 +219,33 @@ def check():
     for i, j in runs:
         a, b = i / 2 + .5, j / 2 - .5
         gap, lab = music_label(E[int(a * 100):int(b * 100)])
-        out.append(dict(a=round(a, 1), b=round(b, 1), seconds=round(b - a), same_framing=round(float((d[i:j] < T_TIGHT).mean()), 2),
-                        jumps_per_min=round(float(jump[i:j].sum()) / ((j - i) / 120), 1), quiet_gap_db=gap, music=lab))
-    out.sort(key=lambda s: (s['quiet_gap_db'] < 20, -round(s['same_framing'], 1), s['jumps_per_min'] > 6, s['a']))
+        scr = float(there[i:j].mean())
+        out.append(dict(a=round(a, 1), b=round(b, 1), seconds=round(b - a), kind='screen' if scr >= .9 else 'face' if scr <= .1 else 'both', camera_in_place=round(scr, 2),
+                        same_framing=round(float((d[i:j] < T_TIGHT).mean()), 2), jumps_per_min=round(float(jump[i:j].sum()) / ((j - i) / 120), 1), quiet_gap_db=gap, music=lab))
+    out.sort(key=lambda s: (s['quiet_gap_db'] < 20, 0 if cam else -round(s['same_framing'], 1), not cam and s['jumps_per_min'] > 6, s['a']))
     share = float(loose.mean()); jpm = float(jump.sum()) / (n / 120); longest = max([s['seconds'] for s in out], default=0)
-    if not out or jpm >= 10: verdict = 'heavy'
+    if cam: verdict = 'screen' if out else 'heavy'
+    elif not out or jpm >= 10: verdict = 'heavy'
     elif share >= .7 and jpm < 8: verdict = 'plain'
     else: verdict = 'mixed'
-    why = {'heavy': 'SKIP THIS VIDEO: by its picture cuts it is already heavily edited (10 or more picture jumps a minute, or no plain stretch of 40 seconds). A sample would only redo their editor\'s work. Try one more video of the channel; if that is heavy too, skip the channel.',
+    spot = cam and f"{'top' if cam[1] + cam[3] / 2 < 540 else 'bottom'} {'left' if cam[0] + cam[2] / 2 < 960 else 'right'}: the person moves inside x {cam[0]} to {cam[0] + cam[2]}, y {cam[1]} to {cam[1] + cam[3]}; the box itself is larger, read it from work/grid.jpg in step 4"
+    why = {'heavy': 'SKIP THIS VIDEO: by its picture cuts it is already heavily edited (10 or more picture jumps a minute, or no plain stretch of 40 seconds). A sample would only redo their editor\'s work. Try one more video of the channel; if that is heavy too, skip the channel.\n'
+                    '  BUT if work/video.jpg shows a screen recording, this count does not apply: a new page or a scroll looks like a cut. Then go by the table in the guide and pick the stretch by eye.',
            'plain': 'PLAIN BY ITS CUTS: most of the video is the same shot.',
-           'mixed': 'USABLE BY ITS CUTS: parts are edited, but it has plain stretches. Use one of them, not the edited parts.'}[verdict]
-    scan = dict(verdict=verdict, usual_shot_share=round(share, 2), jumps_per_min=round(jpm, 1), longest_plain_seconds=longest,
-                seconds_scanned=round(cap), stretches=out)
+           'mixed': 'USABLE BY ITS CUTS: parts are edited, but it has plain stretches. Use one of them, not the edited parts.',
+           'screen': f'A SCREEN RECORDING WITH A SMALL CAMERA ({spot}), in place {float(there.mean()):.0%} of the time.\n'
+                     '  NOT A VERDICT: how edited a screen recording is cannot be measured (a new page looks like a cut). Decide with the table in the guide, from work/video.jpg.'}[verdict]
+    scan = dict(verdict=verdict, usual_shot_share=round(share, 2), jumps_per_min=round(jpm, 1), longest_plain_seconds=longest, camera_moves_at=cam and dict(zip('xywh', cam)),
+                camera_in_place=round(float(there.mean()), 2), seconds_scanned=round(cap), stretches=out)
     jsave(W / 'scan.json', scan)
     sheet([(mmss(k * step), tmp / f'v_{k + 1:03d}.jpg') for k in range(len(list(tmp.glob('v_*.jpg'))))], W / 'video.jpg')
     print(f"{why}\n  usual shot on screen {share:.0%} of the time, {jpm:.1f} picture jumps a minute, longest plain stretch {longest} s")
     for k, s in enumerate(out[:6]):
-        print(f"  stretch {k + 1}: {mmss(s['a'])} to {mmss(s['b'])} ({s['seconds']} s)  same framing {s['same_framing']:.0%}  {s['jumps_per_min']} jumps/min  {s['music']} ({s['quiet_gap_db']} dB)")
-    print('NOT MEASURED: captions and small cards on top of the picture. Look at work/video.jpg (the whole video, one frame every %d s):\n'
-          '  if words are burned in under the speaker on every frame, or cards and labels pop up all through it, it is already edited: SKIP it, whatever the numbers say.' % step)
+        how = f"camera in place {s['camera_in_place']:.0%}" if s['kind'] != 'face' else f"same framing {s['same_framing']:.0%}  {s['jumps_per_min']} jumps/min"
+        print(f"  stretch {k + 1}: {mmss(s['a'])} to {mmss(s['b'])} ({s['seconds']} s)  {dict(face='person full screen', screen='screen with camera', both='person, then screen (or the other way)')[s['kind']] if cam else ''}  {how}  {s['music']} ({s['quiet_gap_db']} dB)")
+    print('NOT MEASURED: what is added on top of the picture. Look at work/video.jpg (the whole video, one frame every %d s):\n'
+          '  words burned in on every frame, or cards, labels and designed full-screen graphics all through it, so that no stretch of about a minute is plain: it is already edited, SKIP it whatever the numbers say.\n'
+          '  Edited only in parts, with plain stretches of about a minute: go on, and take the sample from a plain stretch (the listed stretches are measured by the camera or the shot, not by what is added: look).' % step)
 
 
 # ---------------------------------------------------------------- words
@@ -275,7 +302,7 @@ def words(a=None, b=None):
     jsave(W / 'words.json', J); jsave(W / 'stretch.json', dict(a=a, b=b))
     lines, cur = [], []
     for i, w, t0, t1 in J:
-        if cur and t0 - J[cur[-1]][3] >= .45: lines.append(cur); cur = []
+        if cur and (t0 - J[cur[-1]][3] >= .45 or J[cur[-1]][1][-1:] in '.?!' or len(cur) >= 18): lines.append(cur); cur = []      # a new line at a pause, after a sentence, or after 18 words
         cur.append(i)
     lines.append(cur)
     (W / 'words.txt').write_text('\n'.join(f'{J[l[0]][2]:7.2f}  ' + ' '.join(f'{i}:{J[i][1]}' for i in l) for l in lines) + '\n', encoding='utf-8')
@@ -284,18 +311,27 @@ def words(a=None, b=None):
     for f in tmp.glob('s_*.jpg'): f.unlink()
     run(['ffmpeg', '-nostdin', '-v', 'error', '-y', '-ss', f'{a:.3f}', '-t', f'{b - a:.3f}', '-i', src, '-an', '-vf', 'fps=1/2,scale=384:216:force_original_aspect_ratio=increase,crop=384:216', '-q:v', '4', str(tmp / 's_%03d.jpg')])
     sheet([(f'{2 * k} s', tmp / f's_{k + 1:03d}.jpg') for k in range(len(list(tmp.glob('s_*.jpg'))))], W / 'stretch.jpg', cols=5, tw=384)
-    run(['ffmpeg', '-nostdin', '-v', 'error', '-y', '-ss', f'{a + (b - a) / 3:.3f}', '-i', src, '-frames:v', '1', '-vf', 'scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080', '-q:v', '3', str(tmp / 'face.jpg')])
-    im = Image.open(tmp / 'face.jpg').convert('RGB').resize((1440, 810)); dr = ImageDraw.Draw(im)
-    try: font = ImageFont.load_default(size=20)
-    except TypeError: font = ImageFont.load_default()
-    for x in range(0, 1921, 120):
-        dr.line([(x * .75, 0), (x * .75, 810)], fill=(255, 214, 0) if x % 480 == 0 else (120, 120, 120), width=1); dr.text((x * .75 + 3, 2), str(x), fill=(255, 214, 0), font=font)
-    for y in range(0, 1081, 120):
-        dr.line([(0, y * .75), (1440, y * .75)], fill=(255, 214, 0) if y % 480 == 0 else (120, 120, 120), width=1); dr.text((3, y * .75 + 2), str(y), fill=(255, 214, 0), font=font)
-    im.save(W / 'face.jpg', quality=88)
-    print(f'{len(J)} words from {mmss(a)} to {mmss(b)} of the video -> work/words.txt')
+    def grid(t, name):
+        run(['ffmpeg', '-nostdin', '-v', 'error', '-y', '-ss', f'{a + t:.3f}', '-i', src, '-frames:v', '1', '-vf', 'scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080', '-q:v', '3', str(tmp / 'grid.jpg')])
+        im = Image.open(tmp / 'grid.jpg').convert('RGB').resize((1440, 810)); dr = ImageDraw.Draw(im)
+        try: font = ImageFont.load_default(size=20)
+        except TypeError: font = ImageFont.load_default()
+        def label(x, y, txt): dr.rectangle([x, y, x + 12 * len(txt) + 4, y + 22], fill=(0, 0, 0)); dr.text((x + 2, y), txt, fill=(255, 214, 0), font=font)
+        for x in range(0, 1921, 120): dr.line([(x * .75, 0), (x * .75, 810)], fill=(255, 214, 0) if x % 480 == 0 else (150, 150, 150), width=1); label(x * .75 + 2, 2, str(x))
+        for y in range(0, 1081, 120): dr.line([(0, y * .75), (1440, y * .75)], fill=(255, 214, 0) if y % 480 == 0 else (150, 150, 150), width=1); label(2, y * .75 + 2, str(y))
+        im.save(W / name, quality=88)
+    # one grid frame for each kind of picture in the stretch (the person full screen, the screen...): the frame a third in, then the ones least like it
+    th = sorted(tmp.glob('s_*.jpg')); g = np.stack([np.asarray(Image.open(f).convert('L').resize((64, 36)), np.float32) for f in th])
+    dist = lambda k: np.abs(g - g[k]).mean((1, 2)); picks = [min(len(g) - 1, round((b - a) / 6))]; near = dist(picks[0])
+    while len(picks) < 3 and near.max() > 30: picks.append(int(near.argmax())); near = np.minimum(near, dist(picks[-1]))
+    names = ['grid.jpg', 'grid2.jpg', 'grid3.jpg']
+    for nm in names: (W / nm).unlink(missing_ok=True)
+    for nm, k in zip(names, picks): grid(min(2 * k + 1.0, b - a - .1), nm)
+    print(f'{len(J)} words from {mmss(a)} to {mmss(b)} of the video -> work/words.txt (each line starts with its second in the stretch)')
     print(f'sound of this stretch: {lab} (quiet moments {gap} dB under the speech)')
-    print('Look at work/stretch.jpg (only the person, nothing added?) and at work/face.jpg (grid numbers are the x and y of the 1920x1080 frame).')
+    print('Look at work/stretch.jpg (their own footage, nothing added? one frame every 2 s) and at work/grid.jpg (grid numbers are the x and y of the 1920x1080 frame):\n'
+          '  a person talking to the camera: read the face (FACE). A screen recording: read the camera box (CAM).')
+    if len(picks) > 1: print('  The stretch shows more than one kind of picture: ' + ', '.join(f'work/{nm} is second {2 * k + 1}' for nm, k in zip(names, picks)) + '.')
 
 
 # ---------------------------------------------------------------- style
@@ -309,7 +345,7 @@ def hsv(h, s, v):
     return tuple(255 * x for x in colorsys.hsv_to_rgb(h % 1, s, v))
 
 
-def style():
+def style(ref=False):
     import colorsys
     info = source(); td = W / 'thumbs'; shutil.rmtree(td, ignore_errors=True); td.mkdir(parents=True)
     if (W / 'source.jpg').exists(): shutil.copy(W / 'source.jpg', td / '00_this_video.jpg')
@@ -320,6 +356,9 @@ def style():
             try: urllib.request.urlretrieve(f'https://i.ytimg.com/vi/{vid}/mqdefault.jpg', td / f'{k + 1:02d}.jpg')
             except OSError: pass
     files = sorted(td.glob('*.jpg')); where = f'{len(files)} thumbnails of the channel'
+    if ref:                                                                        # only when the person says to use the reference's colours, not the channel's
+        files = sorted((W / 'ref').glob('r1_*.jpg')); where = 'frames of reference video 1 (the person asked for its colours)'
+        if not files: die('no reference yet. Run "reference LINK" first.')
     if len(files) < 3:
         files = sorted((W / 'tmp').glob('s_*.jpg')); where = 'frames of the video (no thumbnails were found)'
     if not files: die('nothing to read colours from. Run "words" first, or "get" with a link.')
@@ -345,13 +384,14 @@ def style():
     else: bg, card, line, text, mute = hsv(hue, .45, .085), hsv(hue, .38, .16), hsv(hue, .30, .30), (244, 246, 250), (168, 176, 192)
     note = ''
     if not accent:
-        accent = (255, 214, 0) if not light else (20, 22, 26); note = 'No strong colour in their thumbnails: the accent is a neutral yellow. Look at work/thumbs.jpg and set "accent" yourself if you see their colour.'
+        accent = (255, 214, 0) if not light else (20, 22, 26); note = f'No strong colour in their thumbnails: the accent is a neutral {"black" if light else "yellow"}. Look at work/thumbs.jpg and set "accent" yourself if you see their colour.'
     hh, ss, vv = colorsys.rgb_to_hsv(*[x / 255 for x in accent])
     while contrast(accent, bg) < 3 and 0 < vv < 1:                                   # the accent must read on the background
         vv = min(1, vv + .05) if not light else max(0, vv - .05); accent = hsv(hh, ss, vv)
+    keep = {k: v for k, v in (jload('style.json') if Path('style.json').exists() else {}).items() if k in LOOK}      # a caption look already set stays
     st = dict(dark=not light, bg=hexc(bg), card=hexc(card), line=hexc(line), text=hexc(text), mute=hexc(mute), accent=hexc(accent),
               accent2=hexc(accent2) if accent2 else None, ink='#101216' if lum(accent) > .35 else '#FFFFFF', read_from=where)
-    jsave('style.json', st)
+    st.update(keep); jsave('style.json', st)
     sw = Image.new('RGB', (900, 200), tuple(int(x) for x in bg)); dr = ImageDraw.Draw(sw)
     for k, key in enumerate(('card', 'line', 'text', 'mute', 'accent', 'accent2')):
         if st[key]: dr.rectangle([30 + k * 145, 40, 150 + k * 145, 160], fill=st[key]); dr.text((30 + k * 145, 168), key, fill=st['text'])
@@ -359,22 +399,119 @@ def style():
     print(json.dumps(st, indent=1)); print(note or 'Compare with work/thumbs.jpg. If the accent is not the colour their thumbnails use, change "accent" in style.json.')
 
 
+# ---------------------------------------------------------------- reference
+LOOK = dict(caption_case=('asis', 'upper', 'lower'), caption_highlight=('box', 'colour', 'none'), caption_weight=('heavy', 'bold'))      # style.json keys the page can draw; the first value is the usual look
+CANNOT = ('other footage laid over the speaker (b-roll, stock clips, memes)', 'music, and their sound effects', 'captions that light up word by word', 'emojis, stickers and animated icons',
+          'transitions other than the swipe', 'colour grading and filters', 'their fonts (the page has two caption weights)', 'speed changes')
+
+
+def take_from(cuts_per_min, pause_p90):
+    """what a reference's numbers become in a plan: the longest pause to keep, and how long a scene is"""
+    sec = min(5.0, max(2.0, round(60 / max(cuts_per_min, 1) * 2) / 2))             # inside what the guide allows: scenes of 2 to 5 s, 7 to 10 of them
+    return dict(MAXGAP=min(.35, max(.12, round(pause_p90, 2))), scene_seconds=sec, scenes_in_28_s=min(10, max(7, round(28 / sec))))
+
+
+def reference(srcs):
+    """reference videos: only looked at. How often the picture changes, how long the pauses are, and sheets of frames to read the look from"""
+    R = W / 'ref'; shutil.rmtree(R, ignore_errors=True); R.mkdir(parents=True); out = []
+    for k, src in enumerate(srcs, 1):
+        f = src
+        if not os.path.isfile(src):
+            f = R / f'r{k}.mp4'
+            for attempt in (1, 2):                                                    # like "get": one more try after a cut download, never a way around a refusal
+                r = run(['yt-dlp', '--no-playlist', '-S', 'res:480,vcodec:h264,acodec:m4a', '--merge-output-format', 'mp4', '-o', str(f), '--', src], check=False, capture_output=True, text=True)
+                with open(W / 'reference.log', 'a', encoding='utf-8') as lg: lg.write(r.stdout + r.stderr)
+                if (r.returncode == 0 and f.exists()) or attempt == 2 or '403' not in r.stderr or re.search(r'not a bot|Sign in to confirm', r.stderr): break
+                print(f'reference {k}: YouTube cut the download (403). One more try in 30 s.'); time.sleep(30)
+            if r.returncode or not f.exists():
+                why = next((l for l in reversed(r.stderr.strip().splitlines()) if 'ERROR' in l), 'no reason given')
+                print(f'reference {k}: YouTube did not give this video ({why.strip()[:160]}). Do not try to get around it. Go on without this reference and say so in your report:\n'
+                      '  the sample then has the usual look, not the reference\'s. The person can run "reference" again later, or give the video as a file.'); continue
+        cap = min(duration(f), 600.0); step = max(4, math.ceil(cap / 48))
+        r = run(['ffmpeg', '-nostdin', '-v', 'error', '-t', f'{cap:.1f}', '-i', f, '-an', '-filter_complex',
+                 f'[0:v]split[a][b];[a]fps=2,scale=64:36,format=gray[g];[b]fps=1/{step},scale=320:180:force_original_aspect_ratio=increase,crop=320:180[s]',
+                 '-map', '[g]', '-f', 'rawvideo', '-', '-map', '[s]', '-q:v', '5', str(R / f'r{k}_%03d.jpg')], heavy=True, capture_output=True)
+        G = np.frombuffer(r.stdout, np.uint8).reshape(-1, 36, 64).astype(np.float32); c = np.r_[0, np.abs(np.diff(G, axis=0)).mean((1, 2))]; jump = c > max(10.0, 5 * float(np.median(c)))
+        sheet([(mmss(i * step), R / f'r{k}_{i + 1:03d}.jpg') for i in range(len(list(R.glob(f'r{k}_*.jpg'))))], W / f'ref{k}.jpg')
+        busy = np.convolve(jump, np.ones(8), 'valid') if len(jump) > 24 else np.zeros(1); third = max(1, len(busy) // 3); close = []      # up close: the four seconds where the most happens in its opening, and in the rest
+        for j, w0 in enumerate((int(busy[:third].argmax()) / 2, (third + int(busy[third:].argmax())) / 2 if len(busy) > third else 0.0)):
+            run(['ffmpeg', '-nostdin', '-v', 'error', '-y', '-ss', f'{w0:.1f}', '-t', '4', '-i', f, '-an', '-vf', 'fps=1.5,scale=640:360:force_original_aspect_ratio=increase,crop=640:360', '-q:v', '3', str(R / f'c{k}{j}_%02d.jpg')])
+            close += [(f'{mmss(w0)} + {i / 1.5:.1f} s', x) for i, x in enumerate(sorted(R.glob(f'c{k}{j}_*.jpg')))]
+        sheet(close, W / f'ref{k}-close.jpg', cols=3, tw=640)
+        E = level(f, 0, cap); q = np.r_[False, E <= np.percentile(E, 80) - 20, False]; d = np.diff(q.astype(np.int8)); runs = (np.nonzero(d == -1)[0] - np.nonzero(d == 1)[0]) / 100
+        runs = runs[runs >= .12]; gap, lab = music_label(E)
+        n = dict(source=str(src), seconds_looked_at=round(cap), picture_changes_per_min=round(float(jump.sum()) / (len(G) / 120), 1), pauses_per_min=round(len(runs) / (cap / 60), 1),
+                 pause_p90_s=round(float(np.percentile(runs, 90)), 2) if len(runs) >= 5 else None, music=lab)
+        if n['pause_p90_s'] is None: n['note'] = 'almost no pause is left (or music covers them): its pauses cannot be measured'
+        n['take'] = take_from(n['picture_changes_per_min'], n['pause_p90_s'] if n['pause_p90_s'] is not None else .15); out.append(n)
+        if f != src: Path(f).unlink()                                               # the reference is not kept
+        print(f"reference {k}: the picture changes {n['picture_changes_per_min']} times a minute; {n['pauses_per_min']} pauses a minute, nine in ten shorter than {n['pause_p90_s']} s; {lab}\n"
+              f"  for the plan: MAXGAP = {n['take']['MAXGAP']}, scenes of about {n['take']['scene_seconds']} s ({n['take']['scenes_in_28_s']} scenes in 28 s)\n"
+              f"  look at work/ref{k}.jpg (the whole video) and work/ref{k}-close.jpg (four seconds of its opening and four of the rest, up close): captions, zooms, full-screen graphics")
+    if not out: die('no reference could be read')
+    jsave(W / 'reference.json', dict(references=out, the_tool_can_take=['how tight the pauses are cut (MAXGAP)', 'how long a scene is', 'how hard and how often it zooms', 'the caption look: ' + ', '.join(f"{k} {'/'.join(v)}" for k, v in LOOK.items()),
+                                                                           'how many full-screen boards', 'its colours, only if the person asks ("style reference")'], the_tool_cannot_copy=list(CANNOT)))
+    print('\nThe tool can take from a reference: the pauses, the scene length, the zooms, the caption look (in style.json: ' + '; '.join(f'"{k}": {" | ".join(v)}' for k, v in LOOK.items()) + '), how many boards, and its colours only if the person asks.\n'
+          'It cannot copy: ' + '; '.join(CANNOT) + '.\nNothing of a reference goes into the sample. Say in your report what you took and what you saw but could not copy.')
+
+
 # ---------------------------------------------------------------- build
 MULTI, SINGLE = ('zoom', 'caps', 'items', 'cards', 'bars', 'steps'), ('tag', 'big', 'number', 'sub')
-TYPES = {'face': ('zoom', 'caps', 'tag', 'big'), 'split': ('title', 'items', 'number', 'label', 'sub', 'side'), 'cards': ('title', 'cards'),
+FULL = ('face', 'screen')           # the scenes that show the footage itself, full screen: a person talking to the camera / a screen recording
+TYPES = {'face': ('zoom', 'caps', 'tag', 'big'), 'screen': ('zoom', 'caps', 'tag'), 'split': ('title', 'items', 'number', 'label', 'sub', 'side'), 'cards': ('title', 'cards'),
          'number': ('title', 'number', 'label', 'sub'), 'bars': ('title', 'bars'), 'steps': ('title', 'steps')}
 
 
 def load_plan():
     need('plan.py', 'write plan.py (SKILL.md, step 6)')
     spec = importlib.util.spec_from_file_location('plan', 'plan.py'); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
-    for k in ('KEEP', 'FACE', 'SCENES'):
+    for k in ('KEEP', 'SCENES'):
         if not hasattr(m, k): die(f'plan.py has no {k}')
+    if not hasattr(m, 'FACE') and not hasattr(m, 'CAM'): die('plan.py needs FACE (a person talking to the camera) or CAM (a screen recording), or both for a video that has both')
     return m
+
+
+def spots(cam):
+    """where a caption and the tag sit on a screen scene, so that neither covers the camera box"""
+    def band(y0, y1):                                                              # the widest free run of a row of the frame
+        if not cam or cam['y'] >= y1 or cam['y'] + cam['h'] <= y0: return 40, 1880
+        return max(((40, cam['x'] - 40), (cam['x'] + cam['w'] + 40, 1880)), key=lambda r: r[1] - r[0])
+    lo, hi = band(900, 1050); top = 950
+    if hi - lo < 760:                                                              # a wide camera along the bottom: captions go to the top
+        lo2, hi2 = band(30, 150)
+        if hi2 - lo2 > hi - lo: lo, hi, top = lo2, hi2, 40
+    return dict(cx=(lo + hi) / 2, top=top, w=hi - lo, tag='right' if cam and cam['x'] < 720 and cam['y'] < 170 else 'left')
+
+
+def kind_runs(is_face):
+    """per frame: is it the talking-head shot? -> [[first frame, 'face' or 'screen'], ...], flickers of under a fifth of a second smoothed away"""
+    k = np.convolve(np.pad(np.asarray(is_face, np.float32), 5, 'edge'), np.ones(11) / 11, 'valid') > .5
+    return [[i, 'face' if k[i] else 'screen'] for i in range(len(k)) if i == 0 or k[i] != k[i - 1]]
+
+
+def aim_point(g0, later, cam):
+    """where a screen zoom aims: the middle of what changes on the screen right after the word (grey frames, 240x135)"""
+    d = np.max([np.abs(g - g0) for g in later], 0)
+    if cam: d[max(0, cam['y'] // 8 - 2):(cam['y'] + cam['h']) // 8 + 3, max(0, cam['x'] // 8 - 2):(cam['x'] + cam['w']) // 8 + 3] = 0
+    ys, xs = np.nonzero(d > 28); share = len(xs) / d.size
+    if .0004 < share < .3: return int(np.median(xs)) * 8 + 4, int(np.median(ys)) * 8 + 4, 'where the picture changes'
+    return int(spots(cam)['cx']), 480, 'the middle of the screen: ' + ('nothing changes there' if share <= .0004 else 'the whole picture changes')
+
+
+def grey(n, w, h):
+    """the cut's camera frames, small and grey"""
+    r = run(['ffmpeg', '-nostdin', '-v', 'error', '-framerate', TF, '-i', str(W / 'cam' / '%05d.jpg'), '-vf', f'scale={w}:{h},format=gray', '-f', 'rawvideo', '-'], capture_output=True)
+    return np.frombuffer(r.stdout, np.uint8)[:n * w * h].reshape(-1, h, w).astype(np.float32)
 
 
 def build():
     plan = load_plan(); need(W / 'words.json', 'words'); need('style.json', 'style')
+    face = dict(plan.FACE) if getattr(plan, 'FACE', None) else None; cam = dict(plan.CAM) if getattr(plan, 'CAM', None) else None; kinds_in = {s.get('type') for s in plan.SCENES}
+    if face and not all(k in face for k in ('x', 'y', 'w')): die('FACE needs x, y and w (face centre and face width in the 1920x1080 frame)')
+    if cam and not (all(k in cam for k in ('x', 'y', 'w', 'h')) and 0 <= cam['x'] < cam['x'] + cam['w'] <= 1920 and 0 <= cam['y'] < cam['y'] + cam['h'] <= 1080):
+        die('CAM needs x, y, w and h (the camera box: left edge, top edge, width, height) inside the 1920x1080 frame')
+    if 'face' in kinds_in and not face: die('a face scene needs FACE = dict(x=, y=, w=)')
+    if 'screen' in kinds_in and not hasattr(plan, 'CAM'): die('a screen scene needs CAM = dict(x=, y=, w=, h=), the camera box. A screen recording with no camera at all: CAM = None')
     J = jload(W / 'words.json'); st = jload(W / 'stretch.json'); src = source()['file']; T0 = st['a']; warn = []
     E = level(W / 'stretch16k.wav'); thr = np.percentile(E, 80) - 20        # "voice" = within 20 dB of the loud speech (a fixed silence level fails over music)
     def onset(k):
@@ -453,12 +590,30 @@ def build():
         for key in SINGLE:
             if key in s: s[key] = [T(s[key][0], f'{what} {key}')] + list(s[key][1:])
         SC.append(s)
+    # what the footage is, frame by frame. Only a plan with both face and screen scenes has to look: a frame is 'face' when it is close to the picture of the plan's face scenes
+    if 'face' in kinds_in and 'screen' in kinds_in:
+        g = grey(out, 64, 36); ends = [s['from'] for s in SC[1:]] + [total]
+        mid = np.concatenate([g[int((s['from'] + .25 * (e - s['from'])) * TF):max(int((s['from'] + .75 * (e - s['from'])) * TF), int((s['from'] + .25 * (e - s['from'])) * TF) + 1)] for s, e in zip(SC, ends) if s['type'] == 'face'])
+        kinds = kind_runs(np.abs(g - np.median(mid, 0)).mean((1, 2)) < T_LOOSE)
+        for n, (a, b) in enumerate(zip(SC, SC[1:])):                              # a face scene next to a screen scene changes on the frame where the picture does
+            sw = [f0 / TF for f0, k in kinds[1:] if k == b['type'] and a['from'] + .5 < f0 / TF < ends[n + 1] - .5 and abs(f0 / TF - b['from']) < 3]
+            if {a['type'], b['type']} == set(FULL) and sw: b['from'] = round(min(sw, key=lambda x: abs(x - b['from'])), 3)
+    else: kinds = [[0, 'screen' if 'screen' in kinds_in or not face else 'face']]
+    isface = np.zeros(out, bool)
+    for (f0, k), nxt in zip(kinds, kinds[1:] + [[out, '']]): isface[f0:nxt[0]] = k == 'face'
+    for a, b in zip(SC, SC[1:] + [dict({'from': total})]):
+        fr = isface[int(a['from'] * TF):max(int(b['from'] * TF), int(a['from'] * TF) + 1)]; a['kind'] = 'face' if fr.mean() >= .5 else 'screen'
+        if a['type'] in FULL and a['type'] != a['kind']: warn.append(f"the {a['type']} scene at {a['from']:.1f} s: the picture there is mostly the {'screen recording' if a['kind'] == 'screen' else 'person full screen'}. Make it a {a['kind']} scene, or move its start")
+        if a['kind'] == 'screen' and not cam and a['type'] == 'split': die(f"the split scene at {a['from']:.1f} s sits on a screen recording with no camera: it has no speaker to show. Use cards or steps")
+    if isface.any() and not face: die('part of the footage is a person full screen: plan.py needs FACE too')
+    if not isface.all() and not hasattr(plan, 'CAM'): die('part of the footage is a screen recording: plan.py needs CAM too')
+    board = lambda x: x['type'] not in FULL and not (x['type'] == 'split' and x['kind'] == 'face')      # a split from a screen recording shows the camera, not the screen
     LIM = dict(caps=26, items=28, steps=22, cards=12)                              # longest text that still reads at a glance
-    if SC[0]['type'] != 'face': warn.append('scene 1 is not a face scene: the YouTuber must see themselves first')
+    if SC[0]['type'] not in FULL: warn.append('scene 1 is not their own footage (face or screen): the YouTuber must see their own video first')
     if not SC[0].get('caps') or SC[0]['caps'][0][0] > 1.6: warn.append('scene 1 has no caption inside the first 1.5 s')
     if sum('big' in s for s in SC) > 1: warn.append('more than one big word: keep it to one per sample')
     for a, b in zip(SC, SC[1:]):
-        if a['type'] not in ('face', 'split') and b['type'] not in ('face', 'split'): warn.append(f"two boards in a row at {b['from']:.1f} s ({a['type']} then {b['type']}): put a face scene between them")
+        if board(a) and board(b): warn.append(f"two boards in a row at {b['from']:.1f} s ({a['type']} then {b['type']}): put a {'screen' if b['kind'] == 'screen' else 'face'} scene between them")
     for a in SC:
         for key, n in LIM.items():
             for e in a.get(key, []):
@@ -470,11 +625,23 @@ def build():
         if a['to'] - a['from'] < 1.2: warn.append(f"a scene of {a['to'] - a['from']:.1f} s at {a['from']:.1f} s is too short to read")
         if a['to'] - a['from'] > 6.5: warn.append(f"the scene at {a['from']:.1f} s holds {a['to'] - a['from']:.1f} s: split it, or add things that land on its words")
         firsts = [e[0] for key in MULTI + SINGLE for e in (a.get(key, []) if key in MULTI else [a[key]] if key in a else [])]
-        if firsts and min(firsts) - a['from'] > (1.6 if a['type'] in ('split', 'face') else 1.0): warn.append(f"{a['type']} at {a['from']:.1f} s: nothing lands for {min(firsts) - a['from']:.1f} s. Start the scene at a later word, or put its first thing on an earlier word")
-        if not firsts and a['type'] != 'face': warn.append(f"{a['type']} at {a['from']:.1f} s has nothing in it")
+        if firsts and min(firsts) - a['from'] > (1.6 if a['type'] in ('split',) + FULL else 1.0): warn.append(f"{a['type']} at {a['from']:.1f} s: nothing lands for {min(firsts) - a['from']:.1f} s. Start the scene at a later word, or put its first thing on an earlier word")
+        if not firsts and a['type'] not in FULL: warn.append(f"{a['type']} at {a['from']:.1f} s has nothing in it")
         for key in MULTI + SINGLE:
             for e in (a.get(key, []) if key in MULTI else [a[key]] if key in a else []):
                 if not a['from'] - .06 <= e[0] < a['to']: warn.append(f"{a['type']} at {a['from']:.1f} s: \"{e[1]}\" lands at {e[0]:.2f} s, outside its scene ({a['from']:.1f} to {a['to']:.1f})")
+    # a zoom on a screen scene needs a point to aim at: the one given, or where the picture changes right after its word
+    notes = []; g = None
+    for a in SC:
+        for z in a.get('zoom', []) if a['type'] == 'screen' else []:
+            if len(z) not in (2, 4): die(f"the screen scene at {a['from']:.1f} s: a zoom is (word, how much) or (word, how much, x, y)")
+            if z[1] <= 1: z[1:] = [1, 0, 0]; continue
+            if z[1] > 2: warn.append(f"the zoom of {z[1]} at {z[0]:.1f} s is more than 2: the screen turns soft")
+            if len(z) == 2:
+                if g is None: g = grey(out, 240, 135)
+                f = lambda t: g[min(max(int(t * TF), 0), int(min(a['to'], total) * TF) - 1, out - 1)]
+                x, y, why = aim_point(f(z[0] - .3), [f(z[0] + d) for d in (.4, .9, 1.4)], cam); z += [x, y]; notes.append(f"the zoom at {z[0]:.1f} s aims at ({x}, {y}): {why}")
+            elif cam and cam['x'] <= z[2] <= cam['x'] + cam['w'] and cam['y'] <= z[3] <= cam['y'] + cam['h']: warn.append(f"the zoom at {z[0]:.1f} s aims into the camera box: aim it at the screen")
     # the big word behind the head needs person masks (Mac only); without them it sits beside the head
     rng = []
     for s in SC:
@@ -492,20 +659,23 @@ def build():
             masks = True
         shutil.rmtree(W / 'mskin', ignore_errors=True); shutil.rmtree(W / 'mask', ignore_errors=True)
     for s in SC: s['mask'] = masks
-    face = dict(plan.FACE)
-    for key in ('x', 'y', 'w'):
-        if key not in face: die('FACE needs x, y and w (face centre and face width in the 1920x1080 frame)')
     if not 20 <= total <= 34: warn.append(f'the sample is {total:.1f} s: aim for 26 to 30')
-    D = dict(total=round(total, 4), tf=TF, ncam=out, face=face, scenes=SC, splices=spl)
+    D = dict(total=round(total, 4), tf=TF, ncam=out, face=face, cam=cam, kinds=kinds, spot=spots(cam), scenes=SC, splices=spl)
     S = jload('style.json'); css = (PACK / 'page' / 'style.css').read_text(encoding='utf-8'); js = (PACK / 'page' / 'engine.js').read_text(encoding='utf-8')
     root = ':root{' + ''.join(f'--{k}:{S[k] or S["accent"]};' for k in ('bg', 'card', 'line', 'text', 'mute', 'accent', 'accent2', 'ink')) + '}'
-    Path('page.html').write_text(f'<!doctype html><html><head><meta charset="utf-8"><title>sample</title><style>{root}\n{css}</style></head><body><div id="stage"></div>\n'
+    for k, ok in LOOK.items():
+        if S.get(k, ok[0]) not in ok: die(f'style.json: "{k}" must be one of {", ".join(ok)}')
+    look = ' '.join(f'{k}-{S[k]}' for k in LOOK if S.get(k))                         # the caption look, if style.json sets one
+    Path('page.html').write_text(f'<!doctype html><html><head><meta charset="utf-8"><title>sample</title><style>{root}\n{css}</style></head><body><div id="stage" class="{look}"></div>\n'
                                  f'<script>window.D_={json.dumps(D)};</script>\n<script>\n{js}\n</script></body></html>', encoding='utf-8')
-    jsave(W / 'pieces.json', dict(pieces=P, total=total, masks=masks, face=face, words=[J[k][1] for p in P for k in p['w']], scenes=SC))
-    print(f'{len(P)} pieces, {total:.2f} s, {out} camera frames, big word behind the head: {"yes" if masks else "no (beside the head)"}')
+    jsave(W / 'pieces.json', dict(pieces=P, total=total, masks=masks, face=face, cam=cam, kinds=kinds, words=[J[k][1] for p in P for k in p['w']], scenes=SC))
+    print(f'{len(P)} pieces, {total:.2f} s, {out} camera frames' + (f', big word behind the head: {"yes" if masks else "no (beside the head)"}' if rng else ''))
+    if len(kinds) > 1: print('the footage changes: ' + ', '.join(f"{k} from {f0 / TF:.1f} s" + (f" (word {min((w for w in TI if TI[w] >= f0 / TF - .05), default='-')})" if f0 else '') for f0, k in kinds)
+                             + '. A face scene and a screen scene next to each other change on that frame.')
     for p in P: print(f"{p['out']:6.2f}  " + ' '.join(f"{k}:{J[k][1]}@{TI[k]}" for k in p['w']))
     print('\nscenes:')
     for n, s in enumerate(SC): print(f"  {n + 1}. {s['type']:7s} {s['from']:5.2f} to {s['to']:5.2f}  " + (s.get('title') or ''))
+    for x in notes: print(' ', x)
     for x in warn: print('WARNING:', x)
     print('\npage.html written. Next: stills')
 
@@ -524,15 +694,16 @@ def stills():
 
 # ---------------------------------------------------------------- finish
 def preview(P):
-    """for the email: a 4 s GIF under 1.5 MB, and a still of the speaker with a caption and a play button beside the head"""
+    """for the email: a 4 s GIF under 1.5 MB, and a still of their footage with a caption and a play button (beside the head when a person fills the frame)"""
     for vf in ('fps=12,scale=480:-1', 'fps=10,scale=400:-1', 'fps=8,scale=360:-1'):
         run(['ffmpeg', '-nostdin', '-v', 'error', '-y', '-t', '4', '-i', 'sample.mp4', '-vf', vf + ':flags=lanczos,split[a][b];[a]palettegen=max_colors=128[p];[b][p]paletteuse=dither=bayer:bayer_scale=4', 'preview.gif'])
         if os.path.getsize('preview.gif') <= 1.5e6: break
-    faces = [s for s in P['scenes'] if s['type'] == 'face' and s.get('caps')]; first = next((s for s in faces if 'big' not in s), faces[0] if faces else None)
+    shots = [s for s in P['scenes'] if s['type'] in FULL and s.get('caps')]; first = next((s for s in shots if 'big' not in s), shots[0] if shots else None)
     ts = min(first['caps'][0][0] + .5, first['to'] - .05) if first else min(1.0, P['total'] / 2)
     run(['ffmpeg', '-nostdin', '-v', 'error', '-y', '-ss', f'{ts:.2f}', '-i', 'sample.mp4', '-frames:v', '1', '-vf', 'scale=1280:720', '-q:v', '3', str(W / 'still_raw.jpg')])
-    F = P.get('face') or dict(load_plan().FACE); fx, fy, fw = (F[k] * 2 / 3 for k in ('x', 'y', 'w')); r = 78
-    bx = min(max(fx + (1 if fx < 640 else -1) * (fw * .62 + 105), 95), 1185); by = min(max(fy, 110), 560)      # beside the head, on the side with more room
+    F = P.get('face'); r = 78; bx, by = 640, 330                                   # a screen recording: the button in the middle
+    if F and (not first or first['type'] == 'face'):
+        fx, fy, fw = (F[k] * 2 / 3 for k in ('x', 'y', 'w')); bx = min(max(fx + (1 if fx < 640 else -1) * (fw * .62 + 105), 95), 1185); by = min(max(fy, 110), 560)      # beside the head, on the side with more room
     im = Image.open(W / 'still_raw.jpg').convert('RGBA'); ov = Image.new('RGBA', im.size, (0, 0, 0, 0)); dr = ImageDraw.Draw(ov)
     dr.ellipse([bx - r, by - r, bx + r, by + r], fill=(0, 0, 0, 150), outline=(255, 255, 255, 235), width=6); dr.polygon([(bx - 22, by - 36), (bx - 22, by + 36), (bx + 40, by)], fill=(255, 255, 255, 240))
     Image.alpha_composite(im, ov).convert('RGB').save('still.jpg', quality=88)
@@ -599,6 +770,29 @@ def finish(keep=False):
     print('\nsample.mp4, preview.gif, still.jpg, report.json. A person still has to watch it once with the sound on.')
 
 
+def selfcheck():
+    """the rules this file decides by itself, on made-up numbers"""
+    s = spots(None); assert (s['cx'], s['w'], s['top'], s['tag']) == (960, 1840, 950, 'left')
+    s = spots(dict(x=36, y=656, w=366, h=394)); assert s['cx'] > 960 and s['w'] == 1880 - 442, s                       # camera bottom left: captions to its right
+    s = spots(dict(x=1500, y=700, w=360, h=340)); assert s['cx'] < 960 and s['w'] == 1460 - 40, s                      # camera bottom right: captions to its left
+    s = spots(dict(x=40, y=40, w=400, h=225)); assert s['tag'] == 'right' and s['w'] == 1840 and s['top'] == 950, s    # camera top left: the tag moves right
+    s = spots(dict(x=600, y=760, w=720, h=320)); assert s['top'] == 40, s                                              # a wide camera along the bottom: captions on top
+    k = kind_runs([1] * 40 + [0] * 3 + [1] * 30 + [0] * 50); assert k == [[0, 'face'], [73, 'screen']], k              # a 3-frame flicker is smoothed away
+    g0 = np.zeros((135, 240), np.float32); g1 = g0.copy(); g1[40:50, 100:120] = 200
+    assert aim_point(g0, [g1], None)[:2] == (876, 356)                                                                 # a zoom aims at the middle of what changed
+    cam = dict(x=0, y=600, w=400, h=480); g2 = g0.copy(); g2[80:135, 0:50] = 200
+    x, y, why = aim_point(g0, [g2], cam); assert 'nothing changes' in why and x > 400, (x, y, why)                     # only the camera moved: aim at the free screen
+    assert 'whole picture' in aim_point(g0, [g0 + 200], None)[2]                                                       # a new page: aim at the middle
+    rng = np.random.default_rng(1); G = np.full((200, 36, 64), 100, np.float32); G[:, 24:34, 2:12] = rng.integers(40, 180, (200, 10, 10))
+    assert find_cam(G) == (60, 720, 300, 300), find_cam(G)                                                             # a small moving box in a corner is a camera
+    G = np.full((200, 36, 64), 100, np.float32); G[:, 8:28, 22:42] = rng.integers(40, 180, (200, 20, 20))
+    assert find_cam(G) is None                                                                                         # a person in the middle of the frame is not
+    assert set(FULL) <= set(TYPES) and 'big' not in TYPES['screen']
+    assert take_from(40, .16) == dict(MAXGAP=.16, scene_seconds=2.0, scenes_in_28_s=10)                                # a fast reference: short scenes, tight pauses, inside the limits
+    assert take_from(6, .8) == dict(MAXGAP=.35, scene_seconds=5.0, scenes_in_28_s=7) and take_from(20, .05)['MAXGAP'] == .12   # a slow one: never looser or tighter than the tool cuts well
+    print('self-check ok')
+
+
 if __name__ == '__main__':
     cmd, args = (sys.argv[1] if len(sys.argv) > 1 else ''), sys.argv[2:]
     if cmd != 'doctor' and np is None: die('numpy and pillow are missing. Run: python sample.py doctor')
@@ -606,9 +800,11 @@ if __name__ == '__main__':
     elif cmd == 'get' and args: get(args[0])
     elif cmd == 'check': check()
     elif cmd == 'words': words(*args[:2])
-    elif cmd == 'style': style()
+    elif cmd == 'style': style(args[:1] == ['reference'])
+    elif cmd == 'reference' and args: reference(args)
     elif cmd == 'build': build()
     elif cmd == 'stills': stills()
     elif cmd == 'finish': finish('--keep' in args)
+    elif cmd == '--check': selfcheck()
     elif cmd == 'preview': need(W / 'pieces.json', 'build'); preview(jload(W / 'pieces.json')); print('preview.gif and still.jpg made again')
     else: print(__doc__)
