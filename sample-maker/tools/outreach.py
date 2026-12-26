@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""outreach.py: who gets an email today, from which of your Gmail addresses, and the drafts. It never sends anything.
+
+Run it in the folder that holds your list (youtubers.csv, from the finder):
+  python outreach.py addresses you@gmail.com [second@gmail.com]   the Gmail addresses you already use (once)
+  python outreach.py today                  today's plan, and one draft per email in outbox/<date>/
+  python outreach.py sent all | 1 3 4       log what you really sent (the numbers from today's plan)
+  python outreach.py --check                self-check, needs no files
+Add --list FILE for another list, --date YYYY-MM-DD for another day.
+
+The rules it keeps:
+- 5 new emails a day from each address. Two addresses send ten: the next five go from the second one.
+- Follow-ups go out 3 days, 1 week and 3 weeks after the first email, from the address that sent the first email, as a reply to it. Three, then stop.
+- With follow-ups, one address sends at most 20 emails a day in its first month and 30 after. The month counts per address, from the
+  day that address sends its first cold email. Follow-ups go first; new emails that would pass the limit wait for tomorrow.
+- Only addresses you already use. Never make a new Gmail for this.
+"""
+import csv, datetime, json, re, sys
+from pathlib import Path
+
+if hasattr(sys.stdout, 'reconfigure'): sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+NEW_PER_ADDRESS, FOLLOW_DAYS, CAP_FIRST_MONTH, CAP_AFTER, FIRST_MONTH_DAYS = 5, (3, 7, 21), 20, 30, 30
+LOG_COLS = ['date_sent', 'sent_from', 'which_email', 'follow_up_1', 'follow_up_2', 'follow_up_3', 'reply']
+# The emails, word for word from the classroom pages (the sample email and the follow-ups, 25 Dec 2026). Only the [brackets] are filled in.
+SUBJECT = 'Partnership'
+FIRST = ("Hello [Name],\n\n"
+         "I am a video editor that edits videos about [niche]. I have been watching your channel for a while now and I have really gotten "
+         "familiar with your editing style.\n\n"
+         "I made a 30-second edit of your video \"[video title]\" so you can see what I can do: [preview and link]\n\n"
+         "Want me to edit a full video for you, completely free, just so you can see how good I am and how fast I can edit? I can have the "
+         "edit ready within 24 hours. Just send me your clips, the same way you would send them to your other editor.\n\n"
+         "If you like the end result, we can talk about working together. If not, you simply keep the free video and use it however you want. "
+         "You lose nothing by giving this a shot.\n\n"
+         "[Your name]")
+FOLLOW = ["Hey [Name], I saw your latest video about [topic] and a very good idea came to my mind. Feel free to send me a message so we can talk.",
+          "Hey [Name], did you get a chance to see my message? Let me know if you would be interested in my offer.",
+          "Hey [Name], this is going to be my last message, since I don't want to bother you. Let me know if you would be interested. If not, I wish you the best."]
+
+
+def day(s):
+    try: return datetime.date.fromisoformat((s or '').strip()[:10])
+    except ValueError: return None
+
+
+def email_of(cell):
+    m = re.search(r'[\w.+-]+@[\w-]+(?:\.[\w-]+)+', cell or ''); return m.group(0) if m else ''
+
+
+def cap(first, today): return CAP_FIRST_MONTH if first is None or (today - first).days < FIRST_MONTH_DAYS else CAP_AFTER
+
+
+def plan(rows, addresses, today):
+    """-> (items, notes). An item: dict(kind='follow-up 2' | 'new', row=index in rows, to=, sent_from=, channel=)"""
+    addresses = [a.strip().lower() for a in addresses]; notes = []; first = {}; due = {a: [] for a in addresses}
+    for i, r in enumerate(rows):
+        d = day(r.get('date_sent'))
+        if not d:
+            if (r.get('date_sent') or '').strip() and not (r.get('reply') or '').strip(): notes.append(f"{r.get('channel')}: date_sent \"{r['date_sent']}\" is not a date like 2026-12-25, so its follow-ups cannot be planned")
+            continue
+        a = (r.get('sent_from') or '').strip().lower() or addresses[0]
+        first[a] = min(first.get(a, d), d)
+        if (r.get('reply') or '').strip(): continue                                  # they answered: no follow-up
+        sent = [bool((r.get(f'follow_up_{k + 1}') or '').strip()) for k in range(3)]
+        last = max([k for k in range(3) if sent[k]], default=-1)
+        ks = [k for k in range(last + 1, 3) if today >= d + datetime.timedelta(days=FOLLOW_DAYS[k])]
+        if ks:                                                                        # the latest one that is due; an earlier one that was missed is skipped
+            if a not in due: due[a] = []; notes.append(f"{a} sent the first email to {r.get('channel')} but is not in your addresses: its follow-up still has to come from it")
+            due[a].append(dict(kind=f'follow-up {max(ks) + 1}', row=i, to=(r.get('which_email') or '').strip() or email_of(r.get('emails')), sent_from=a, channel=r.get('channel'), first=d))
+    items, slots = [], {}
+    for a, fu in due.items():
+        c = cap(first.get(a), today); fu.sort(key=lambda x: x['first'])
+        if len(fu) > c: notes.append(f"{a}: {len(fu)} follow-ups are due and the limit is {c} emails a day, so {len(fu) - c} follow-ups wait for tomorrow"); fu = fu[:c]
+        items += fu; slots[a] = max(0, min(NEW_PER_ADDRESS, c - len(fu))) if a in addresses else 0
+        if a in addresses and slots[a] < NEW_PER_ADDRESS:
+            notes.append(f"{a}: {len(fu)} follow-ups are due today and the limit is {c} emails a day from one address, so {slots[a]} new emails today. "
+                         f"The other {NEW_PER_ADDRESS - slots[a]} wait for tomorrow. Follow-ups go first.")
+    fresh = [i for i, r in enumerate(rows) if email_of(r.get('emails')) and not (r.get('date_sent') or '').strip() and not (r.get('already_contacted') or '').strip() and not (r.get('reply') or '').strip()]
+    for a in addresses:
+        for i in fresh[:slots[a]]: items.append(dict(kind='new', row=i, to=email_of(rows[i].get('emails')), sent_from=a, channel=rows[i].get('channel')))
+        fresh = fresh[slots[a]:]
+    if not fresh and sum(1 for x in items if x['kind'] == 'new') < sum(slots[a] for a in addresses): notes.append('The list has no more YouTubers with an email to write to. Run the finder again.')
+    for n, x in enumerate(items): x['n'] = n + 1; x.pop('first', None)
+    return items, notes
+
+
+def read(path):
+    try: f = open(path, newline='', encoding='utf-8-sig')
+    except FileNotFoundError: sys.exit(f'STOP: {path} is not here. Run this in the folder of your list, or add --list FILE.')
+    with f: rd = csv.DictReader(f); rows = list(rd); cols = list(rd.fieldnames or [])
+    for c in LOG_COLS:
+        if c not in cols: cols.append(c)
+    return rows, cols
+
+
+def write(path, rows, cols):
+    try:
+        with open(path, 'w', newline='', encoding='utf-8-sig') as f:
+            w = csv.DictWriter(f, fieldnames=cols, extrasaction='ignore'); w.writeheader(); w.writerows(rows)
+    except PermissionError: sys.exit(f'STOP: {path} is open in another program (Excel?). Close it and run the same command again. Nothing was changed.')
+
+
+def key(r): return (r.get('channel_id') or '').strip() or f"{r.get('channel')}|{email_of(r.get('emails'))}"
+
+
+def today_cmd(path, today):
+    if not Path('outreach.json').exists(): sys.exit('STOP: first tell it your Gmail addresses: python outreach.py addresses you@gmail.com [second@gmail.com]')
+    addresses = json.loads(Path('outreach.json').read_text(encoding='utf-8'))['addresses']; rows, _ = read(path); items, notes = plan(rows, addresses, today)
+    out = Path('outbox') / today.isoformat(); out.mkdir(parents=True, exist_ok=True)
+    for f in out.glob('*.txt'): f.unlink()
+    print(f'{today}: {sum(1 for x in items if x["kind"] != "new")} follow-ups and {sum(1 for x in items if x["kind"] == "new")} new emails\n')
+    for x in items:
+        r = rows[x['row']]; x['key'] = key(r); new = x['kind'] == 'new'
+        body = FIRST if new else FOLLOW[int(x['kind'][-1]) - 1]
+        text = (f"From: {x['sent_from']}\nTo: {x['to']}\nSubject: {SUBJECT}\n" + ("[preview and link] = preview.gif from their sample folder, and the link to their sample in your Google Drive folder \"samples\" (it must open for someone who is not signed in)\n" if new else f"Send as: a reply to your first email to them (sent {(r.get('date_sent') or '').strip()}). Open that email in Sent, click Reply and paste the text. The subject stays as it is.\n")
+                + f"About: {r.get('channel')}  {r.get('channel_link', '')}\nTheir latest video: {r.get('latest_video', '')}\n\n{body}\n")
+        name = f"{x['n']:02d}_{x['kind'].replace(' ', '-')}_{re.sub(r'[^A-Za-z0-9]+', '-', x['channel'] or 'channel').strip('-')[:40]}.txt"
+        (out / name).write_text(text, encoding='utf-8'); x['draft'] = str(out / name)
+        print(f"{x['n']:2d}. {x['kind']:11s} from {x['sent_from']:28s} to {x['to']:34s} {x['channel']}")
+    (out / 'plan.json').write_text(json.dumps(items, indent=1), encoding='utf-8')
+    for n in notes: print('\nNOTE:', n)
+    print(f'\nDrafts: {out}/  Make the sample for each new one, put it in your Google Drive folder "samples", fill the [brackets], send each from its "From" address, then log: python outreach.py sent all')
+
+
+def sent_cmd(path, today, which):
+    pj = Path('outbox') / today.isoformat() / 'plan.json'
+    if not pj.exists(): sys.exit(f'STOP: no plan for {today}. Run "today" first.')
+    items = json.loads(pj.read_text(encoding='utf-8')); rows, cols = read(path); by = {key(r): r for r in rows}; done = 0
+    for x in items:
+        if which != ['all'] and str(x['n']) not in which: continue
+        r = by.get(x['key'])
+        if r is None: print(f"NOTE: {x['channel']} is no longer in the list, not logged"); continue
+        if x['kind'] == 'new': r['date_sent'], r['sent_from'], r['which_email'] = today.isoformat(), x['sent_from'], x['to']
+        else:
+            k = int(x['kind'][-1]); r[f'follow_up_{k}'] = today.isoformat()
+            for j in range(1, k):
+                if not (r.get(f'follow_up_{j}') or '').strip(): r[f'follow_up_{j}'] = 'skipped'
+        done += 1
+    write(path, rows, cols); print(f'{done} logged in {path} for {today}.')
+
+
+def check():
+    D = datetime.date(2027, 1, 20); ago = lambda n: (D - datetime.timedelta(days=n)).isoformat()
+    row = lambda n, **k: dict(dict(channel=f'c{n}', channel_id=f'id{n}', emails=f'x{n}@y.com', date_sent='', sent_from='', which_email='', follow_up_1='', follow_up_2='', follow_up_3='', reply='', already_contacted=''), **k)
+    A, B = 'a@gmail.com', 'b@gmail.com'
+    it, _ = plan([row(n) for n in range(12)], [A, B], D)                       # a fresh list, two addresses: five each, two wait
+    assert [x['sent_from'] for x in it] == [A] * 5 + [B] * 5 and all(x['kind'] == 'new' for x in it)
+    assert len(plan([row(n) for n in range(12)], [A], D)[0]) == 5                # one address: five
+    fu = lambda n, days, **k: row(n, date_sent=ago(days), sent_from=A, **k)
+    it, notes = plan([fu(n, 3) for n in range(15)] + [row(100 + n) for n in range(9)], [A, B], D)   # 15 follow-ups due + 5 new = 20: allowed
+    assert sum(x['kind'] == 'follow-up 1' for x in it) == 15 and sum(x['kind'] == 'new' and x['sent_from'] == A for x in it) == 5 and it[0]['kind'] != 'new'
+    it, notes = plan([fu(n, 3) for n in range(17)] + [row(100 + n) for n in range(9)], [A], D)       # 17 due, limit 20: three new, two wait
+    assert sum(x['kind'] == 'new' for x in it) == 3 and any('wait for tomorrow' in n for n in notes)
+    it, _ = plan([fu(0, 40)] + [fu(n, 3) for n in range(1, 27)] + [row(100 + n) for n in range(9)], [A], D)   # after the first month the limit is 30
+    assert sum(x['kind'] != 'new' for x in it) == 27 and sum(x['kind'] == 'new' for x in it) == 3
+    it, _ = plan([row(1, date_sent=ago(8), sent_from=B), row(2, date_sent=ago(8), sent_from=B, reply='yes'), row(3, date_sent=ago(30), sent_from=A, follow_up_3=ago(9)),
+                  row(4, date_sent=ago(2), sent_from=A), row(5, date_sent=ago(22), sent_from=A, follow_up_1=ago(19), follow_up_2=ago(15))], [A, B], D)
+    got = {x['channel']: (x['kind'], x['sent_from']) for x in it}
+    assert got == {'c1': ('follow-up 2', B), 'c5': ('follow-up 3', A)}, got       # same address as the first email; a reply or three follow-ups ends it; day 2 is too early
+    print('self-check ok')
+
+
+if __name__ == '__main__':
+    a = sys.argv[1:]
+    def take(k, d):
+        if k in a: i = a.index(k); v = a[i + 1]; del a[i:i + 2]; return v
+        return d
+    path = take('--list', 'youtubers.csv'); today = day(take('--date', datetime.date.today().isoformat())) or sys.exit('STOP: --date needs a date like 2026-12-25')
+    if a[:1] == ['--check']: check()
+    elif a[:1] == ['addresses'] and len(a) > 1:
+        bad = [x for x in a[1:] if not re.fullmatch(r'[\w.+-]+@[\w-]+(\.[\w-]+)+', x)]
+        if bad: sys.exit(f'STOP: not an email address: {bad}')
+        Path('outreach.json').write_text(json.dumps(dict(addresses=[x.lower() for x in a[1:]]), indent=1), encoding='utf-8'); print('Saved:', ', '.join(a[1:]), '\nOnly addresses you already use. Do not make a new Gmail for this.')
+    elif a[:1] == ['today']: today_cmd(path, today)
+    elif a[:1] == ['sent'] and len(a) > 1: sent_cmd(path, today, a[1:])
+    else: print(__doc__)

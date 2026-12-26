@@ -1,0 +1,73 @@
+# Scene types for plan.py
+
+Every scene is a `dict`. `type` says which kind. `start` is the number of the word (from `work/words.txt`) the scene begins on; the first scene has none. Every element begins with the number of the word it lands on. That word must be inside `KEEP`.
+
+`[brackets]` inside any text mark the key word: it takes the channel's accent colour.
+
+The frame is 1920x1080. On board scenes the speaker stays live in a bubble, bottom right.
+
+## face
+The speaker full screen. Use it first, last, and between boards.
+
+```python
+dict(type='face', start=40,
+     caps=[(41, 'pay [less] tax'), (46, 'every [single] year')],   # big captions, bottom centre; each replaces the one before
+     zoom=[(46, 1.12)],                                             # punch in on a word: 1.06 to 1.18
+     tag=(40, 'Tax strategy'),                                      # a small label, top left (optional)
+     big=(48, 'EVERY|YEAR'))                                        # one giant word around the head (optional, once per sample)
+```
+- `caps`: 2 to 4 words each, at most 26 characters. 1 to 3 per scene.
+- `zoom`: a punch-in that stays until the scene ends. Put it on the stressed word. A scene may hold two (1.08 then 1.16).
+- `big`: write the word in CAPITALS with one `|` near its middle: the head sits in the gap. At most 10 letters. With the Mac mask tool the letters go behind the head; without it they sit beside it.
+
+## cards
+Two to four cards in a row, each arriving on its word. For "not this, but that", for options, for short lists.
+
+```python
+dict(type='cards', start=24, title='It is [not] just about',
+     cards=[(26, 'Pay less', 'in taxes', 'bad'), (33, 'Intentional', 'with your money', 'hot')])
+```
+- A card: `(word, 'BIG TEXT', 'small text', flag)`. Big text: 1 or 2 words, at most 12 characters. Small text and flag are optional.
+- Flags: `'bad'` red cross and a strike through; `'good'` green tick; `'hot'` filled with the accent colour (the answer, the winner).
+
+## split
+The speaker in a window on one side, a headline and up to four points on the other. For a list they walk through.
+
+```python
+dict(type='split', start=38, title='Your [goal]', side='left',
+     items=[(43, 'Reinvest in the business'), (54, 'Grow your commissions')])
+```
+- `items`: at most 4, each at most 28 characters. The newest one is lit.
+- `side`: `'left'` (default) or `'right'`: where the speaker's window sits. Alternate it if you use two splits.
+- In place of `items` you may give `number=(word, 250000, '$', '')` and `label='a year'`.
+
+## number
+One giant number that counts up on its word. Only for a figure they say.
+
+```python
+dict(type='number', start=60, title='What it [costs]', number=(62, 27853, '$', ''), label='at risk every year', sub=(66, 'for most realtors'))
+```
+- `number`: `(word, value, 'text before', 'text after')`. `250000, '$', ''` shows $250,000. `87, '', '%'` shows 87%. A value in quotes (`'10x'`) is shown as written.
+- `label`: a line under the number. `sub`: a pill that arrives on a later word. Both optional.
+
+## bars
+Two to four bars growing on their words. Only for figures they say and compare.
+
+```python
+dict(type='bars', start=70, title='Interest [paid]', bars=[(72, 'At 7%', 502000, '$502K'), (76, 'At 5%', 335000, '$335K')])
+```
+- A bar: `(word, 'label', value, 'text shown')`. The tallest bar takes the accent colour. Leave the text out and the value counts up.
+
+## steps
+Three to five numbered steps on a line, each lighting up on its word. For a process or an order.
+
+```python
+dict(type='steps', start=80, title='The [three] steps', steps=[(82, 'Hire a strategist'), (86, 'Follow the plan'), (90, 'Check every quarter')])
+```
+- A label: at most 22 characters, it may wrap to two lines.
+
+## Other names in plan.py
+
+- `KEEP = [(first word, last word), ...]` the word ranges kept, in order.
+- `FACE = dict(x=, y=, w=)` face centre and face width (ear to ear) in the 1920x1080 frame, from `work/face.jpg`.
+- `MAXGAP = .22` (optional) the longest pause, in seconds, left between two words. Raise it to .3 if the cut sounds rushed.

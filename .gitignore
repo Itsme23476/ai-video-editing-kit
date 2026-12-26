@@ -1,0 +1,9 @@
+key.txt
+youtubers*.csv
+youtubers-todo.html
+last_run.json
+outreach.json
+outbox/
+samples/
+__pycache__/
+.DS_Store
