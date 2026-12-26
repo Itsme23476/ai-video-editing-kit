@@ -22,7 +22,9 @@ from deliver import stop, run_tool, first
 NAME = 'YouTuber samples'
 VARS = {'[Name]': '{{firstName}}', '[niche]': '{{niche}}', '[video title]': '{{video_title}}', '[preview and link]': '{{sample_link}}', '[topic]': '{{topic}}'}
 TOPIC = 'Topic for follow-up 1'
-LAUNCHED = 1                  # Instantly's status number of a campaign that is running
+# Instantly's status numbers: 0 draft, 1 running, 2 paused, 3 completed, 4 running its follow-ups. A launched campaign with nobody left to write to
+# shows 3 ("Completed"), also right after Launch while it is still empty; it starts again by itself when a YouTuber is added (seen 26 Dec 2026).
+LAUNCHED = (1, 3, 4)
 
 
 def connected():
@@ -89,13 +91,17 @@ def campaign(your_name, timezone):
           'It is NOT launched. Open Instantly, Campaigns, open it, read the four emails, check Schedule and Options, and press Launch yourself.')
 
 
-def launched(cid):
-    return (first(run_tool('INSTANTLY_GET_CAMPAIGN', {'id': cid}), 'status') or {}).get('status') == LAUNCHED
+def state(cid): return (first(run_tool('INSTANTLY_GET_CAMPAIGN', {'id': cid}), 'status') or {}).get('status')
+
+
+def launched(cid): return state(cid) in LAUNCHED
 
 
 def status():
     need(); c = config().get('instantly') or stop('no campaign yet: python instantly.py campaign "Your name"')
-    print(f'"{c["campaign"]}": ' + ('launched, it is sending.' if launched(c['campaign_id']) else 'NOT launched. Nothing goes out until you press Launch in Instantly.'))
+    st = state(c['campaign_id'])
+    print(f'"{c["campaign"]}": ' + ('launched, it is sending.' if st in (1, 4) else 'launched, with nobody left to write to. It sends again as soon as a YouTuber is added.' if st == 3 else
+                                  'PAUSED. Press Resume in Instantly.' if st == 2 else 'NOT launched. Nothing goes out until you press Launch in Instantly.'))
 
 
 def parse(text):
@@ -114,7 +120,9 @@ def parse(text):
 def add(items, done, done_file):
     """Today's new YouTubers with a finished sample go into the launched campaign, each with the link to their sample. Called by deliver.py all."""
     need(); c = config().get('instantly') or stop('no Instantly campaign yet: python instantly.py campaign "Your name"')
-    if not launched(c['campaign_id']): stop(f'the campaign "{c["campaign"]}" is not launched. Open it in Instantly, read the four emails and press Launch. Then run this again.')
+    st = state(c['campaign_id'])
+    if st == 2: stop(f'the campaign "{c["campaign"]}" is paused. Press Resume in Instantly, then run this again.')
+    if st not in LAUNCHED: stop(f'the campaign "{c["campaign"]}" is not launched. Open it in Instantly, read the four emails and press Launch. Then run this again.')
     have = {d['draft_file'] for d in done}; folder = None
     for it in items:
         if str(it['draft']) in have: print(f'already done {it.get("channel")}'); continue
@@ -142,6 +150,7 @@ def test():
     assert v == {'name': 'Ana', 'niche': 'AI tools', 'video_title': 'I built "X" (free)', 'link': '[preview and link]', 'your_name': 'Sam', 'topic': 'building your own X'}, v
     assert parse('From: instantly\n\n' + f.replace('completely free', 'free')) is None            # a changed sentence is refused
     assert parse(f'From: instantly\n{TOPIC}: [topic]\n\n{f}')['topic'] == '[topic]'               # an empty topic is caught by add()
+    assert 3 in LAUNCHED and 0 not in LAUNCHED and 2 not in LAUNCHED          # completed counts as launched; draft and paused do not
     print('self-check ok')
 
 

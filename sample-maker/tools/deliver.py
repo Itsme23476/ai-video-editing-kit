@@ -7,6 +7,7 @@ It never sends an email. You read every draft in Gmail and press Send yourself.
   python deliver.py all [OUTBOX_DAY]           the whole day: every finished sample of OUTBOX_DAY/samples.json becomes a Drive link and a draft, and every
                                                follow-up of OUTBOX_DAY/plan.json becomes a draft that is a REPLY to your first email (default: today's folder in outbox/).
                                                On the 100 dollar method the new ones go into your Instantly campaign instead (instantly.py)
+  python deliver.py drive NAME                 only if more than one Google Drive is connected: which one the samples go to (it is remembered)
   python deliver.py --test                     self-check of the parts that need no account
 
 Connect once (each opens your browser, you sign in and allow): composio login, composio link googledrive, composio link gmail
@@ -17,7 +18,8 @@ from pathlib import Path
 FOLDER = 'samples'            # the Drive folder the samples go into; made if it is not there
 MAX_ATTACH = 18_000_000       # Gmail's limit is 25 MB for the whole message; a bigger preview is left out and said so
 BRACKET = re.compile(r'\[[^\]\n]{2,40}\]')
-DRIVE = os.environ.get('DRIVE_ACCOUNT') or None   # only if you connected more than one Google Drive: the alias of the one the samples go to
+DRIVE = os.environ.get('DRIVE_ACCOUNT') or None   # only if you connected more than one Google Drive: the name of the one the samples go to
+_drive = []
 
 
 def stop(msg): sys.exit('STOP: ' + msg)
@@ -90,12 +92,34 @@ def gmail_account(c, sender):
     stop(f'the draft goes From {sender}, but Composio is connected to {have}. Connect that address (composio link gmail) or change the From address.')
 
 
+def pick_drive(env, saved, active):
+    """Which Drive connection the samples go to: the one named in DRIVE_ACCOUNT, else the one saved with "deliver.py drive NAME", else the only one. Several and none chosen: stop and ask."""
+    names = [c.get('alias') or c.get('word_id') or c.get('id') for c in active]
+    if env or saved: return env or saved
+    if len(active) > 1: stop('more than one Google Drive is connected (' + ', '.join(map(str, names)) + '). Ask the member which one the samples go to, then run once: python deliver.py drive NAME')
+    return None
+
+
+def drive():
+    if not _drive:
+        cfg = json.loads(Path('outreach.json').read_text(encoding='utf-8')) if Path('outreach.json').exists() else {}
+        _drive.append(pick_drive(DRIVE, cfg.get('drive'), connections()['googledrive']))
+    return _drive[0]
+
+
+def set_drive(name):
+    active = connections()['googledrive']; names = {str(c.get(k)) for c in active for k in ('alias', 'word_id', 'id') if c.get(k)}
+    if name not in names: stop(f'no connected Google Drive is called "{name}". Connected: ' + ', '.join(sorted(names)))
+    p = Path('outreach.json'); cfg = json.loads(p.read_text(encoding='utf-8')) if p.exists() else {}
+    cfg['drive'] = name; p.write_text(json.dumps(cfg, indent=1), encoding='utf-8'); print(f'Samples go to the Google Drive "{name}" from now on.')
+
+
 def folder_id():
-    found = [f for f in every(run_tool('GOOGLEDRIVE_FIND_FOLDER', {'name_contains': FOLDER}, account=DRIVE), 'id') if f.get('name', '').strip().lower() == FOLDER
+    found = [f for f in every(run_tool('GOOGLEDRIVE_FIND_FOLDER', {'name_contains': FOLDER}, account=drive()), 'id') if f.get('name', '').strip().lower() == FOLDER
              and not f.get('trashed') and (f.get('capabilities') or {}).get('canAddChildren', True)]      # a folder someone only shared with you cannot take files
     found = [f for f in found if f.get('parents')] or found      # a folder inside your own Drive comes before one that is only shared with you
     if found: return sorted(found, key=lambda f: f.get('createdTime', ''))[0]['id']        # the oldest one of your own, so it is the same folder every day
-    made = first(run_tool('GOOGLEDRIVE_CREATE_FOLDER', {'name': FOLDER}, account=DRIVE), 'id')
+    made = first(run_tool('GOOGLEDRIVE_CREATE_FOLDER', {'name': FOLDER}, account=drive()), 'id')
     return made['id'] if made else stop('could not make the Drive folder "' + FOLDER + '"')
 
 
@@ -107,9 +131,9 @@ def opens_signed_out(link):
 
 
 def upload(video, name, folder):
-    got = first(run_tool('GOOGLEDRIVE_RESUMABLE_UPLOAD', {'folder_to_upload_to': folder, 'metadata': {'name': name}}, file=video, account=DRIVE), 'id')
+    got = first(run_tool('GOOGLEDRIVE_RESUMABLE_UPLOAD', {'folder_to_upload_to': folder, 'metadata': {'name': name}}, file=video, account=drive()), 'id')
     if not got: stop('the upload gave no file id back')
-    run_tool('GOOGLEDRIVE_CREATE_PERMISSION', {'file_id': got['id'], 'type': 'anyone', 'role': 'reader'}, account=DRIVE)
+    run_tool('GOOGLEDRIVE_CREATE_PERMISSION', {'file_id': got['id'], 'type': 'anyone', 'role': 'reader'}, account=drive())
     link = f'https://drive.google.com/file/d/{got["id"]}/view'
     if not opens_signed_out(link): stop(f'the sample is in Drive but its link does not open for someone who is not signed in: {link}')
     return got['id'], link
@@ -243,6 +267,10 @@ def test():
     assert [i['draft'] for i in follow_up_items(t)] == ['f1.txt', 'f3.txt'] and [i['draft'] for i in follow_up_items(t, {'f1.txt'})] == ['f3.txt']
     t2 = Path(tempfile.mkdtemp()); (t2 / 'plan.json').write_text(json.dumps([{'kind': 'follow-up 2', 'draft': 'x.txt'}]), encoding='utf-8')
     assert ready_items(t2) == ([], [])                      # a day with follow-ups only needs no samples.json
+    one_c = [{'alias': 'a', 'id': 'ca_1'}]; two = one_c + [{'alias': None, 'word_id': 'googledrive_x', 'id': 'ca_2'}]
+    assert pick_drive(None, None, one_c) is None and pick_drive('e', 's', two) == 'e' and pick_drive(None, 's', two) == 's'
+    try: pick_drive(None, None, two); raise AssertionError('two drives and none chosen must stop')
+    except SystemExit as e: assert 'googledrive_x' in str(e)
     print('self-check ok')
 
 
@@ -250,6 +278,7 @@ if __name__ == '__main__':
     a = sys.argv[1:]
     if a == ['--test']: test()
     elif a == ['check']: check()
+    elif a[:1] == ['drive'] and len(a) == 2: set_drive(a[1])
     elif a[:1] == ['one'] and len(a) == 3: one(a[1], a[2])
     elif a[:1] == ['all']: all_(a[1] if len(a) > 1 else Path('outbox') / datetime.date.today().isoformat())
     else: print(__doc__)
