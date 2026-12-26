@@ -4,7 +4,8 @@ It never sends an email. You read every draft in Gmail and press Send yourself.
 
   python deliver.py check                      is Composio there, are Google Drive and Gmail connected, and which Gmail address
   python deliver.py one DRAFT.txt SAMPLE_DIR   one YouTuber: uploads SAMPLE_DIR/sample.mp4, opens it by link, makes the draft from DRAFT.txt
-  python deliver.py all [OUTBOX_DAY]           every finished sample in OUTBOX_DAY/samples.json ("outreach.py samples" writes it; default: today's folder in outbox/)
+  python deliver.py all [OUTBOX_DAY]           the whole day: every finished sample of OUTBOX_DAY/samples.json becomes a Drive link and a draft, and every
+                                               follow-up of OUTBOX_DAY/plan.json becomes a draft that is a REPLY to your first email (default: today's folder in outbox/)
   python deliver.py --test                     self-check of the parts that need no account
 
 Connect once (each opens your browser, you sign in and allow): composio login, composio link googledrive, composio link gmail
@@ -148,10 +149,47 @@ def one(draft_path, sample_dir, c=None, folder=None, log=None):
     return row
 
 
+def follow_up_items(day, have=()):
+    """Today's follow-ups from the plan that "outreach.py today" writes, without the ones already made into drafts."""
+    pj = Path(day) / 'plan.json'
+    if not pj.exists(): return []
+    return [it for it in json.loads(pj.read_text(encoding='utf-8')) if str(it.get('kind', '')).startswith('follow-up') and it.get('draft') and str(it['draft']) not in have]
+
+
+def first_thread(to, account):
+    """The Gmail conversation of your first email to this address: the newest sent email to them with Partnership in the subject."""
+    d = run_tool('GMAIL_FETCH_EMAILS', {'query': f'in:sent to:{to} subject:Partnership', 'max_results': 5, 'ids_only': True}, account=account)
+    m = first(d, 'threadId')
+    return m['threadId'] if m else None
+
+
+def follow_ups(day, c, done):
+    """Each follow-up becomes a draft inside the conversation of the first email, so the YouTuber sees that email and the sample under it."""
+    notes = []
+    for it in follow_up_items(day, {d['draft_file'] for d in done}):
+        h, body = read_draft(it['draft']); left = sorted(set(BRACKET.findall(body)))
+        if left: stop(f'the {it["kind"]} to {it.get("channel")} still has empty parts, fill them first: ' + ', '.join(left))
+        account = gmail_account(c, h.get('from')); thread = first_thread(h['to'], account)
+        data = {'recipient_email': h['to'], 'body': body, 'is_html': False}
+        if thread: data['thread_id'] = thread                      # no subject on purpose: a subject would start a new conversation
+        else:
+            data['subject'] = 'Re: ' + (h.get('subject') or 'Partnership')
+            notes.append(f'CHECK FIRST  {it.get("channel")}: your first email to them was not found in Sent, so this follow-up is a new email, not a reply')
+        d = run_tool('GMAIL_CREATE_EMAIL_DRAFT', data, account=account)
+        did = (first(d, 'id', 'message') or first(d, 'id') or {}).get('id', '?')
+        done.append({'draft_file': str(it['draft']), 'kind': it['kind'], 'to': h['to'], 'from': h.get('from', ''), 'thread': thread, 'gmail_draft': did})
+        (Path(day) / 'delivered.json').write_text(json.dumps(done, indent=1), encoding='utf-8')
+        print(f'{it["kind"]} ready  to {h["to"]}  |  ' + ('a reply to your first email' if thread else 'a new email'))
+    return notes
+
+
 def ready_items(day):
     """Today's new emails that have a finished sample, from the samples.json that "outreach.py samples" writes. -> (items, notes)"""
     sj = Path(day) / 'samples.json'
-    if not sj.exists(): stop(f'{sj} is not there. Make the samples, then run: python outreach.py samples')
+    if not sj.exists():
+        pj = Path(day) / 'plan.json'
+        if pj.exists() and not any(it.get('kind') == 'new' for it in json.loads(pj.read_text(encoding='utf-8'))): return [], []   # a day with follow-ups only
+        stop(f'{sj} is not there. Make the samples, then run: python outreach.py samples')
     d = json.loads(sj.read_text(encoding='utf-8')); items, notes = [], []
     for it in d.get('samples', []):
         if not it.get('ready') or not it.get('sample'): notes.append(f'not ready    {it.get("channel")}: its sample is not finished'); continue
@@ -164,13 +202,15 @@ def ready_items(day):
 def all_(day):
     day = Path(day); items, notes = ready_items(day)
     done_file = day / 'delivered.json'; done = json.loads(done_file.read_text(encoding='utf-8')) if done_file.exists() else []
-    have = {d['draft_file'] for d in done}; c = connections(); folder = None
+    c = connections(); folder = None
+    notes = follow_ups(day, c, done) + notes; have = {d['draft_file'] for d in done}
     for it in items:
         if str(it['draft']) in have: print(f'already done {it.get("channel")}'); continue
         folder = folder or folder_id(); one(it['draft'], Path(it['sample']).parent, c, folder, done)
         done_file.write_text(json.dumps(done, indent=1), encoding='utf-8')          # saved after each one, so a stop in the middle repeats nothing
     for n in notes: print(n)
-    print(f'{len(done)} drafts are in Gmail. Nothing was sent. Read each one and press Send yourself, then log it: python outreach.py sent all')
+    fu = sum(1 for d in done if str(d.get('kind', '')).startswith('follow-up'))
+    print(f'{len(done)} drafts are in Gmail ({len(done) - fu} new, {fu} follow-ups). Nothing was sent. Read each one and press Send yourself, then log it: python outreach.py sent all')
 
 
 def test():
@@ -193,6 +233,10 @@ def test():
         'skipped': [{'channel': 'D', 'why': 'already heavily edited'}]}), encoding='utf-8')
     items, notes = ready_items(t)
     assert [i['channel'] for i in items] == ['A', 'C'] and len(notes) == 3 and notes[0].startswith('not ready') and 'CHECK FIRST' in notes[1] and 'heavily edited' in notes[2]
+    (t / 'plan.json').write_text(json.dumps([{'kind': 'follow-up 1', 'draft': 'f1.txt', 'channel': 'A'}, {'kind': 'new', 'draft': 'n.txt'}, {'kind': 'follow-up 3', 'draft': 'f3.txt'}]), encoding='utf-8')
+    assert [i['draft'] for i in follow_up_items(t)] == ['f1.txt', 'f3.txt'] and [i['draft'] for i in follow_up_items(t, {'f1.txt'})] == ['f3.txt']
+    t2 = Path(tempfile.mkdtemp()); (t2 / 'plan.json').write_text(json.dumps([{'kind': 'follow-up 2', 'draft': 'x.txt'}]), encoding='utf-8')
+    assert ready_items(t2) == ([], [])                      # a day with follow-ups only needs no samples.json
     print('self-check ok')
 
 

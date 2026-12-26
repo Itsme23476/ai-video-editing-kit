@@ -51,12 +51,12 @@ Then tell the member, short and plain: how many samples are ready and the folder
 
 Still without asking, right after step 3:
 
-**4. Fill each new draft** in `outbox/<date>/`:
+**4. Fill each draft** in `outbox/<date>/`, the new emails and the follow-ups:
 - `[Name]`: the person's first name, only when the channel plainly shows it. If you are not sure, ask the member.
 - `[niche]`: what their videos are about, in two or three plain words.
 - `[Your name]`: the member's first name. Ask once if you do not know it.
 - The title of the video is already in the draft: it is the video the sample was cut from.
-- `[topic]` (follow-up 1 only): what their latest video is about, from the "Their latest video" line. Check on their channel that it is still their latest.
+- `[topic]` (follow-up 1 only): what their latest video is about, from the "Their latest video" line, in a few plain words.
 - Leave `[preview and link]` as it is. The next step fills it.
 
 Change nothing else. The wording is fixed. The subject is **Partnership**.
@@ -67,11 +67,13 @@ Change nothing else. The wording is fixed. The subject is **Partnership**.
 - puts that link into the draft,
 - creates the email as a **draft** in the member's Gmail, from the address the plan names, with `preview.gif` attached.
 
+**And every follow-up of the plan** becomes a draft too, as a **reply inside the conversation of the first email**: the tool finds that email in the member's Sent mail, so the YouTuber sees the first email and the sample under the follow-up. If it cannot find the first email, it says so and makes a new email instead. A day with follow-ups only needs no samples: `all` works without `samples.json` then.
+
 It stops on a draft that still has an empty `[part]` and names it: fill it and run `all` again; what is already done is not done twice. It never sends. If it says Drive or Gmail is not connected, do the connect step under "Once".
 
 After a fix to a sample: `python3 "<folder of this guide>/tools/deliver.py" one <draft file> <sample folder>` uploads the new file and makes a new draft. Tell the member to delete the older draft of that YouTuber.
 
-**6. Tell the member, short and plain:** how many drafts are in their Gmail and that nothing was sent, which YouTubers were skipped and why, any sound check that failed, and what is theirs to do: the one-minute check of `SKILL.md` on each sample (the link is in the draft), read each draft, press Send, then say "sent all".
+**6. Tell the member, short and plain:** how many drafts are in their Gmail, how many of them are follow-ups, and that nothing was sent, which YouTubers were skipped and why, any sound check that failed, and what is theirs to do: the one-minute check of `SKILL.md` on each sample (the link is in the draft), read each draft, press Send, then say "sent all".
 
 **The member checks the email.** It has to answer four questions in a few seconds:
 1. Who is this? (a video editor in their niche)
@@ -81,9 +83,9 @@ After a fix to a sample: `python3 "<folder of this guide>/tools/deliver.py" one 
 
 Also: the right name, the right video title, and as short as it can be.
 
-**Follow-ups** are still sent by hand, as a reply: the tool writes the text, the member opens the first email in Sent, clicks Reply, pastes the text and sends, from the same address. The subject stays "Re: Partnership", and the YouTuber sees the first email and the sample under it.
+**Follow-ups need no extra sentence from the member.** On the day one is due, `today` plans it first, before the new emails, and steps 4 and 5 put it into Gmail as a reply draft. The member opens it, reads it and presses Send. If the member only wants the follow-ups ("do my follow-ups"), run `today 0`, then steps 4 and 5.
 
-**By hand, when the member does not use Composio:** they put each sample in a Drive folder called `samples`, share it so anyone with the link can view it, and paste To, Subject and the draft's text with that link and `preview.gif` into a new Gmail email.
+**By hand, when the member does not use Composio:** they put each sample in a Drive folder called `samples`, share it so anyone with the link can view it, and paste To, Subject and the draft's text with that link and `preview.gif` into a new Gmail email. A follow-up by hand: open the first email in Sent, click Reply, paste the text, send from the same address.
 
 **`sent all`** (or `sent 1 3 4` for only those numbers) writes today's date and the "sent from" address into the list. Run it only for emails that really went out.
 
