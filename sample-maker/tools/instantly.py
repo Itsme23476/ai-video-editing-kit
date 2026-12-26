@@ -135,10 +135,10 @@ def add(items, done, done_file):
         lead = {'email': h['to'], 'first_name': v['name'], 'custom_variables': {'niche': v['niche'], 'video_title': v['video_title'], 'sample_link': link, 'topic': v['topic']}}
         d = run_tool('INSTANTLY_ADD_LEADS_BULK', {'campaign_id': c['campaign_id'], 'leads': [lead], 'skip_if_in_campaign': True})
         made = dicts(d, 'email') or ((first(d, 'leads_uploaded') or {}).get('leads_uploaded') or 0) > 0     # a skipped one answers leads_uploaded 0 and no created lead
-        state = 'in the campaign' if made else 'NOT ADDED (Instantly skipped it: already in the campaign, or the address was refused)'
+        where = 'in the campaign' if made else 'NOT ADDED (Instantly skipped it: already in the campaign, or the address was refused)'
         done.append({'draft_file': str(it['draft']), 'kind': 'instantly', 'to': h['to'], 'from': outreach.INSTANTLY, 'drive_file': fid, 'link': link, 'added': bool(made)})
         done_file.write_text(json.dumps(done, indent=1), encoding='utf-8')
-        print(f'{state}  {h["to"]}  |  {link}')
+        print(f'{where}  {h["to"]}  |  {link}')
 
 
 def test():
@@ -150,6 +150,7 @@ def test():
     assert v == {'name': 'Ana', 'niche': 'AI tools', 'video_title': 'I built "X" (free)', 'link': '[preview and link]', 'your_name': 'Sam', 'topic': 'building your own X'}, v
     assert parse('From: instantly\n\n' + f.replace('completely free', 'free')) is None            # a changed sentence is refused
     assert parse(f'From: instantly\n{TOPIC}: [topic]\n\n{f}')['topic'] == '[topic]'               # an empty topic is caught by add()
+    clash = [f.__name__ for f in (add, campaign, check, status) for v in f.__code__.co_varnames if callable(globals().get(v))]; assert not clash, clash   # a local name must never hide one of this file's functions (26 Dec 2026: "state" did, in add)
     assert 3 in LAUNCHED and 0 not in LAUNCHED and 2 not in LAUNCHED          # completed counts as launched; draft and paused do not
     print('self-check ok')
 
