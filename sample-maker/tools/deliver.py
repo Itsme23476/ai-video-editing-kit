@@ -240,7 +240,8 @@ def all_(day):
     fu = sum(1 for d in done if str(d.get('kind', '')).startswith('follow-up')); ins = sum(1 for d in done if d.get('kind') == 'instantly' and d.get('added'))
     if ins: print(f'{ins} YouTubers are in your Instantly campaign, each with their sample link. Instantly sends them and their follow-ups.')
     g = len(done) - sum(1 for d in done if d.get('kind') == 'instantly')
-    print(f'{g} drafts are in Gmail ({g - fu} new, {fu} follow-ups). Nothing was sent from Gmail. Read each one and press Send yourself, then log it: python outreach.py sent all')
+    if g: print(f'{g} drafts are in Gmail ({g - fu} new, {fu} follow-ups). Nothing was sent from Gmail. Read each one and press Send yourself, then log it: python outreach.py sent all')
+    else: print('No Gmail drafts today. Log what went out: python outreach.py sent all')
 
 
 def test():
