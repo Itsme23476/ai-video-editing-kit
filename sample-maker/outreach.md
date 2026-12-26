@@ -89,6 +89,25 @@ Also: the right name, the right video title, and as short as it can be.
 
 **`sent all`** (or `sent 1 3 4` for only those numbers) writes today's date and the "sent from" address into the list. Run it only for emails that really went out.
 
+## The 100 dollar method: Instantly sends the new emails
+
+Only for a member who has warmed-up sending addresses in Instantly and says they want to switch. Until the campaign below is made, everything above stays as it is. After it, **new** emails go through Instantly with their three follow-ups, and Gmail only sends the follow-ups for the emails that went out from Gmail.
+
+**Once:**
+
+- **Connect Instantly:** `composio link instantly`. A page opens and asks for the member's Instantly API key. They make the key in Instantly (Settings, Integrations, API Keys) and paste it on that page themselves. Never ask for the key in the chat and never type it.
+- **`python3 "<folder of this guide>/tools/instantly.py" check`** says whether Instantly is connected and lists the sending addresses.
+- **`python3 "<folder of this guide>/tools/instantly.py" campaign "Their first name"`** makes the campaign "YouTuber samples" in Instantly: the first email with the subject "Partnership", the three follow-ups after 3 days, 1 week and 3 weeks with no subject (so they stay in the same conversation), all the sending addresses, plain text, and it stops for a YouTuber who replies. Ask for the name the emails are signed with if you do not know it.
+- **It is not launched.** Tell the member to open Instantly, Campaigns, "YouTuber samples", read the four emails, look at Schedule and Options, and press **Launch** themselves. Never launch it for them.
+
+**Every day after that, the same six steps, with three differences:**
+
+- Step 1: `today` plans 25 new YouTubers (or the member's number, `today 10`), all "from instantly".
+- Step 4: each new draft has one more line on top, `Topic for follow-up 1: [topic]`. Fill it with what their video is about, in a few plain words. Fill `[Name]`, `[niche]` and `[Your name]` as always and change nothing else: the tool reads the values out of the draft and refuses a draft whose sentences were changed.
+- Step 5: `deliver.py all` uploads each sample to Drive and puts the YouTuber into the campaign with their name, niche, video title, sample link and topic. It refuses if the campaign is not launched. Instantly emails are plain text with the link, without the preview picture. Follow-ups for older Gmail emails still land in Gmail as reply drafts.
+
+Then `sent all` as always. Replies to Instantly emails arrive in Instantly's inbox (Unibox), not in Gmail: the member writes them in the `reply` column of the list, so nobody gets written to twice.
+
 ## The rules the tool keeps
 
 | Rule | Number |

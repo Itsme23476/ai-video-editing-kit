@@ -21,6 +21,7 @@ Say these in Claude Code, in your agency folder:
 - `take five of these channels and make the sample videos` (any number; the samples land in your Drive, the emails in your Gmail as drafts)
 - `sent all` (after you pressed Send yourself)
 - `make a sample for [YouTube link]` (one video, without the list)
+- `connect my Instantly and make the campaign` (only for the 100 dollar method, once your Instantly addresses are warmed up: your new emails then go out through Instantly with their follow-ups, and you press Launch yourself)
 
 You can name reference videos ("in the style of this one"): Claude looks at them first and tells you what it took from them.
 

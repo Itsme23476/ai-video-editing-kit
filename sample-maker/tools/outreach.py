@@ -18,12 +18,15 @@ The rules it keeps:
 - With follow-ups, one address sends at most 20 emails a day in its first month and 30 after. The month counts per address, from the
   day that address sends its first cold email. Follow-ups go first; new emails that would pass the limit wait for tomorrow.
 - Only addresses you already use. Never make a new Gmail for this.
+- The 100 dollar method: once instantly.py has made your campaign, new emails are planned for Instantly (25 a day unless you give a number) and Instantly sends
+  their follow-ups. Follow-ups for the emails you sent from Gmail still come from Gmail.
 """
 import csv, datetime, html, json, re, sys, urllib.request
 from pathlib import Path
 
 if hasattr(sys.stdout, 'reconfigure'): sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 NEW_PER_ADDRESS, FOLLOW_DAYS, CAP_FIRST_MONTH, CAP_AFTER, FIRST_MONTH_DAYS = 5, (3, 7, 21), 20, 30, 30
+INSTANTLY, INSTANTLY_NEW = 'instantly', 25      # sent_from of an email that went through Instantly, and how many new ones a day on that method
 LOG_COLS = ['date_sent', 'sent_from', 'which_email', 'follow_up_1', 'follow_up_2', 'follow_up_3', 'reply', 'sample_skipped']
 # The emails, word for word from the classroom pages (the sample email and the follow-ups, 25 Dec 2026). Only the [brackets] are filled in.
 SUBJECT = 'Partnership'
@@ -58,7 +61,7 @@ def fresh_rows(rows):
     return [i for i, r in enumerate(rows) if email_of(r.get('emails')) and (r.get('latest_video_link') or '').strip() and not any((r.get(c) or '').strip() for c in ('date_sent', 'already_contacted', 'reply', 'sample_skipped'))]
 
 
-def plan(rows, addresses, today, want=None):
+def plan(rows, addresses, today, want=None, instantly=False):
     """-> (items, notes). An item: dict(kind='follow-up 2' | 'new', row=index in rows, to=, sent_from=, channel=). want = how many new emails the member asked for"""
     addresses = [a.strip().lower() for a in addresses]; notes = []; first = {}; due = {a: [] for a in addresses}
     for i, r in enumerate(rows):
@@ -67,6 +70,7 @@ def plan(rows, addresses, today, want=None):
             if (r.get('date_sent') or '').strip() and not (r.get('reply') or '').strip(): notes.append(f"{r.get('channel')}: date_sent \"{r['date_sent']}\" is not a date like 2026-12-25, so its follow-ups cannot be planned")
             continue
         a = (r.get('sent_from') or '').strip().lower() or addresses[0]
+        if a == INSTANTLY: continue                                                   # Instantly sends its own follow-ups
         first[a] = min(first.get(a, d), d)
         if (r.get('reply') or '').strip(): continue                                  # they answered: no follow-up
         sent = [bool((r.get(f'follow_up_{k + 1}') or '').strip()) for k in range(3)]
@@ -80,10 +84,10 @@ def plan(rows, addresses, today, want=None):
         c = cap(first.get(a), today); fu.sort(key=lambda x: x['first'])
         if len(fu) > c: notes.append(f"{a}: {len(fu)} follow-ups are due and the limit is {c} emails a day, so {len(fu) - c} follow-ups wait for tomorrow"); fu = fu[:c]
         items += fu; room[a] = c - len(fu) if a in addresses else 0; slots[a] = max(0, min(NEW_PER_ADDRESS, room[a]))
-        if want is None and a in addresses and slots[a] < NEW_PER_ADDRESS:
+        if want is None and not instantly and a in addresses and slots[a] < NEW_PER_ADDRESS:
             notes.append(f"{a}: {len(fu)} follow-ups are due today and the limit is {c} emails a day from one address, so {slots[a]} new emails today. "
                          f"The other {NEW_PER_ADDRESS - slots[a]} wait for tomorrow. Follow-ups go first.")
-    if want is not None:                                                             # the member's number, spread over the addresses, never past an address's daily limit
+    if want is not None and not instantly:                                           # the member's number, spread over the addresses, never past an address's daily limit
         left = want; slots = {a: 0 for a in due}
         for share in (-(-want // len(addresses)), want):                             # first an even share each, then whatever room is left
             for a in addresses:
@@ -91,6 +95,9 @@ def plan(rows, addresses, today, want=None):
         if left: notes.append(f"You asked for {want} new emails. One address sends at most {CAP_FIRST_MONTH} emails a day in its first month and {CAP_AFTER} after, follow-ups included and first, "
                               f"so {want - left} new emails today. The other {left} wait for tomorrow.")
     fresh = fresh_rows(rows); asked = sum(slots[a] for a in addresses)
+    if instantly:                                                                    # no Gmail address and no Gmail limit: Instantly spreads them over its own addresses
+        asked = INSTANTLY_NEW if want is None else want; slots = {a: 0 for a in slots}
+        items += [dict(kind='new', row=i, to=email_of(rows[i].get('emails')), sent_from=INSTANTLY, channel=rows[i].get('channel')) for i in fresh[:asked]]; fresh = fresh[asked:]
     for a in addresses:
         for i in fresh[:slots[a]]: items.append(dict(kind='new', row=i, to=email_of(rows[i].get('emails')), sent_from=a, channel=rows[i].get('channel')))
         fresh = fresh[slots[a]:]
@@ -139,7 +146,8 @@ def draft(x, r, out):
     """one email as a text file. For a new email: the video the sample is cut from, and where the sample goes"""
     new = x['kind'] == 'new'; body = FIRST.replace('[video title]', (r.get('latest_video') or '').strip() or '[video title]') if new else FOLLOW[int(x['kind'][-1]) - 1]
     head = (f"Sample from: {x['video']}\nSample folder: {x['folder']}\n"
-            "[preview and link] = preview.gif from that folder, and the link to their sample in your Google Drive folder \"samples\" (it must open for someone who is not signed in)\n" if new else
+            + ("Topic for follow-up 1: [topic]\n[preview and link] = the link to their sample in your Google Drive folder \"samples\". Instantly emails are plain text, so no preview picture. Leave it as it is.\n" if x['sent_from'] == INSTANTLY else
+               "[preview and link] = preview.gif from that folder, and the link to their sample in your Google Drive folder \"samples\" (it must open for someone who is not signed in)\n") if new else
             f"Send as: a reply to your first email to them (sent {(r.get('date_sent') or '').strip()}). \"deliver.py all\" puts it in Gmail as a reply draft. By hand: open that email in Sent, click Reply and paste the text. The subject stays as it is.\n")
     latest = r.get('latest_video', '')
     if x['kind'] == 'follow-up 1':                              # this one names their latest video, and days have passed since the list was made
@@ -162,7 +170,9 @@ def fill(x, r, taken):
 
 def today_cmd(path, today, want=None):
     if not Path('outreach.json').exists(): sys.exit('STOP: first tell it your Gmail addresses: python outreach.py addresses you@gmail.com [second@gmail.com]')
-    addresses = json.loads(Path('outreach.json').read_text(encoding='utf-8'))['addresses']; rows, _ = read(path); items, notes = plan(rows, addresses, today, want)
+    cfg = json.loads(Path('outreach.json').read_text(encoding='utf-8')); addresses = cfg['addresses']; inst = (cfg.get('instantly') or {}).get('campaign_id')
+    rows, _ = read(path); items, notes = plan(rows, addresses, today, want, bool(inst))
+    if inst: notes.insert(0, f'New emails go through Instantly (campaign "{cfg["instantly"].get("campaign", "")}"). Fill "Topic for follow-up 1" in each new draft too.')
     out = Path('outbox') / today.isoformat(); out.mkdir(parents=True, exist_ok=True); taken = set()
     for f in list(out.glob('*.txt')) + [out / 'skipped.json', out / 'samples.json']: f.unlink(missing_ok=True)
     print(f'{today}: {sum(1 for x in items if x["kind"] != "new")} follow-ups and {sum(1 for x in items if x["kind"] == "new")} new emails\n')
@@ -259,6 +269,9 @@ def check():
     assert fresh_rows(rows) == [2, 4]                                              # skipped, no video link, already contacted: not planned
     assert slug(dict(channel='AI With Soleyman'), set()) == 'AI-With-Soleyman' and slug(dict(channel='AI With Soleyman'), {'AI-With-Soleyman'}) == 'AI-With-Soleyman-2'
     assert slug(dict(channel='持械入宋', channel_id='UC12345678abcd'), set()) == 'channel-5678abcd'
+    it, _ = plan([row(1, date_sent=ago(8), sent_from=INSTANTLY), row(2, date_sent=ago(8), sent_from=A)] + [row(10 + n) for n in range(30)], [A], D, None, True)
+    assert [(x['kind'], x['sent_from']) for x in it[:1]] == [('follow-up 2', A)] and sum(x['kind'] == 'new' and x['sent_from'] == INSTANTLY for x in it) == 25 and len(it) == 26, it[:2]   # Instantly rows get no Gmail follow-up; 25 new
+    it, _ = plan([row(10 + n) for n in range(30)], [A], D, 7, True); assert len(it) == 7 and all(x['sent_from'] == INSTANTLY for x in it)
     assert newest_video('id1') == '' and newest_video('') == ''     # not a channel id: no request is made, the list's title is kept
     print('self-check ok')
 

@@ -5,7 +5,8 @@ It never sends an email. You read every draft in Gmail and press Send yourself.
   python deliver.py check                      is Composio there, are Google Drive and Gmail connected, and which Gmail address
   python deliver.py one DRAFT.txt SAMPLE_DIR   one YouTuber: uploads SAMPLE_DIR/sample.mp4, opens it by link, makes the draft from DRAFT.txt
   python deliver.py all [OUTBOX_DAY]           the whole day: every finished sample of OUTBOX_DAY/samples.json becomes a Drive link and a draft, and every
-                                               follow-up of OUTBOX_DAY/plan.json becomes a draft that is a REPLY to your first email (default: today's folder in outbox/)
+                                               follow-up of OUTBOX_DAY/plan.json becomes a draft that is a REPLY to your first email (default: today's folder in outbox/).
+                                               On the 100 dollar method the new ones go into your Instantly campaign instead (instantly.py)
   python deliver.py --test                     self-check of the parts that need no account
 
 Connect once (each opens your browser, you sign in and allow): composio login, composio link googledrive, composio link gmail
@@ -203,14 +204,19 @@ def all_(day):
     day = Path(day); items, notes = ready_items(day)
     done_file = day / 'delivered.json'; done = json.loads(done_file.read_text(encoding='utf-8')) if done_file.exists() else []
     c = connections(); folder = None
-    notes = follow_ups(day, c, done) + notes; have = {d['draft_file'] for d in done}
+    notes = follow_ups(day, c, done) + notes
+    inst = [it for it in items if it.get('from') == 'instantly']; items = [it for it in items if it.get('from') != 'instantly']
+    if inst: sys.path.insert(0, str(Path(__file__).resolve().parent)); import instantly; instantly.add(inst, done, done_file)      # the 100 dollar method: these go into the Instantly campaign, not into Gmail
+    have = {d['draft_file'] for d in done}
     for it in items:
         if str(it['draft']) in have: print(f'already done {it.get("channel")}'); continue
         folder = folder or folder_id(); one(it['draft'], Path(it['sample']).parent, c, folder, done)
         done_file.write_text(json.dumps(done, indent=1), encoding='utf-8')          # saved after each one, so a stop in the middle repeats nothing
     for n in notes: print(n)
-    fu = sum(1 for d in done if str(d.get('kind', '')).startswith('follow-up'))
-    print(f'{len(done)} drafts are in Gmail ({len(done) - fu} new, {fu} follow-ups). Nothing was sent. Read each one and press Send yourself, then log it: python outreach.py sent all')
+    fu = sum(1 for d in done if str(d.get('kind', '')).startswith('follow-up')); ins = sum(1 for d in done if d.get('kind') == 'instantly' and d.get('added'))
+    if ins: print(f'{ins} YouTubers are in your Instantly campaign, each with their sample link. Instantly sends them and their follow-ups.')
+    g = len(done) - sum(1 for d in done if d.get('kind') == 'instantly')
+    print(f'{g} drafts are in Gmail ({g - fu} new, {fu} follow-ups). Nothing was sent from Gmail. Read each one and press Send yourself, then log it: python outreach.py sent all')
 
 
 def test():
