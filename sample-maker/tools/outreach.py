@@ -19,7 +19,7 @@ The rules it keeps:
   day that address sends its first cold email. Follow-ups go first; new emails that would pass the limit wait for tomorrow.
 - Only addresses you already use. Never make a new Gmail for this.
 """
-import csv, datetime, json, re, sys
+import csv, datetime, html, json, re, sys, urllib.request
 from pathlib import Path
 
 if hasattr(sys.stdout, 'reconfigure'): sys.stdout.reconfigure(encoding='utf-8', errors='replace')
@@ -125,13 +125,26 @@ def slug(r, taken):
     return name
 
 
+def newest_video(channel_id):
+    """The title of the channel's newest upload, from YouTube's public feed of the channel. '' when it cannot be read."""
+    if not re.fullmatch(r'UC[\w-]{22}', channel_id or ''): return ''
+    try:
+        with urllib.request.urlopen(f'https://www.youtube.com/feeds/videos.xml?channel_id={channel_id}', timeout=10) as f: feed = f.read().decode('utf-8', 'replace')
+    except Exception: return ''
+    m = re.search(r'<entry>.*?<title>(.*?)</title>', feed, re.S)   # ponytail: the newest upload can be a Short; filter on the video's length if that reads wrong
+    return html.unescape(m.group(1)).strip() if m else ''
+
+
 def draft(x, r, out):
     """one email as a text file. For a new email: the video the sample is cut from, and where the sample goes"""
     new = x['kind'] == 'new'; body = FIRST.replace('[video title]', (r.get('latest_video') or '').strip() or '[video title]') if new else FOLLOW[int(x['kind'][-1]) - 1]
     head = (f"Sample from: {x['video']}\nSample folder: {x['folder']}\n"
             "[preview and link] = preview.gif from that folder, and the link to their sample in your Google Drive folder \"samples\" (it must open for someone who is not signed in)\n" if new else
-            f"Send as: a reply to your first email to them (sent {(r.get('date_sent') or '').strip()}). Open that email in Sent, click Reply and paste the text. The subject stays as it is.\n")
-    text = f"From: {x['sent_from']}\nTo: {x['to']}\nSubject: {SUBJECT}\n{head}About: {r.get('channel')}  {r.get('channel_link', '')}\nTheir latest video: {r.get('latest_video', '')}\n\n{body}\n"
+            f"Send as: a reply to your first email to them (sent {(r.get('date_sent') or '').strip()}). \"deliver.py all\" puts it in Gmail as a reply draft. By hand: open that email in Sent, click Reply and paste the text. The subject stays as it is.\n")
+    latest = r.get('latest_video', '')
+    if x['kind'] == 'follow-up 1':                              # this one names their latest video, and days have passed since the list was made
+        t = newest_video(r.get('channel_id')); latest = f'{t}  (checked today)' if t else f'{latest}  (from your list, could not be checked today: look at their channel)'
+    text = f"From: {x['sent_from']}\nTo: {x['to']}\nSubject: {SUBJECT}\n{head}About: {r.get('channel')}  {r.get('channel_link', '')}\nTheir latest video: {latest}\n\n{body}\n"
     name = f"{x['n']:02d}_{x['kind'].replace(' ', '-')}_{re.sub(r'[^A-Za-z0-9]+', '-', x['channel'] or 'channel').strip('-')[:40]}.txt"
     (out / name).write_text(text, encoding='utf-8'); x['draft'] = str((out / name).resolve())
 
@@ -246,6 +259,7 @@ def check():
     assert fresh_rows(rows) == [2, 4]                                              # skipped, no video link, already contacted: not planned
     assert slug(dict(channel='AI With Soleyman'), set()) == 'AI-With-Soleyman' and slug(dict(channel='AI With Soleyman'), {'AI-With-Soleyman'}) == 'AI-With-Soleyman-2'
     assert slug(dict(channel='持械入宋', channel_id='UC12345678abcd'), set()) == 'channel-5678abcd'
+    assert newest_video('id1') == '' and newest_video('') == ''     # not a channel id: no request is made, the list's title is kept
     print('self-check ok')
 
 

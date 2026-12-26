@@ -56,7 +56,7 @@ Still without asking, right after step 3:
 - `[niche]`: what their videos are about, in two or three plain words.
 - `[Your name]`: the member's first name. Ask once if you do not know it.
 - The title of the video is already in the draft: it is the video the sample was cut from.
-- `[topic]` (follow-up 1 only): what their latest video is about, from the "Their latest video" line, in a few plain words.
+- `[topic]` (follow-up 1 only): what their latest video is about, from the "Their latest video" line, in a few plain words. The tool reads that title from their channel on the day ("checked today"). If the line says it could not be checked, look at their channel before you fill it in.
 - Leave `[preview and link]` as it is. The next step fills it.
 
 Change nothing else. The wording is fixed. The subject is **Partnership**.
