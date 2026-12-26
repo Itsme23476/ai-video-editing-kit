@@ -95,8 +95,8 @@ Only for a member who has warmed-up sending addresses in Instantly and says they
 
 **Once:**
 
-- **Connect Instantly:** `composio link instantly`. A page opens and asks for the member's Instantly API key. They make the key in Instantly (Settings, Integrations, API Keys) and paste it on that page themselves. Never ask for the key in the chat and never type it.
-- **`python3 "<folder of this guide>/tools/instantly.py" check`** says whether Instantly is connected and lists the sending addresses.
+- **`python3 "<folder of this guide>/tools/instantly.py" check`** first, in the folder of the list. It says whether Instantly is connected and lists the sending addresses.
+- **Only if it says Instantly is not connected:** `composio link instantly`. A page opens and asks for the member's Instantly API key. They make the key in Instantly (Settings, Integrations, API Keys) and paste it on that page themselves. Never ask for the key in the chat and never type it. Then run `check` again.
 - **`python3 "<folder of this guide>/tools/instantly.py" campaign "Their first name"`** makes the campaign "YouTuber samples" in Instantly: the first email with the subject "Partnership", the three follow-ups after 3 days, 1 week and 3 weeks with no subject (so they stay in the same conversation), all the sending addresses, plain text, and it stops for a YouTuber who replies. Ask for the name the emails are signed with if you do not know it.
 - **It is not launched.** Tell the member to open Instantly, Campaigns, "YouTuber samples", read the four emails, look at Schedule and Options, and press **Launch** themselves. Never launch it for them.
 
