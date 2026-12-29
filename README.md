@@ -18,7 +18,7 @@ Install the kit from https://github.com/Itsme23476/ai-video-editing-kit into thi
 Say these in Claude Code, in your agency folder:
 
 - `connect my Google Drive and my Gmail` (once; it uses the free plan of Composio, and you allow Google in your browser)
-- `take five of these channels and make the sample videos` (any number; the samples land in your Drive, the emails in your Gmail as drafts)
+- `take ten of these channels and make the sample videos` (any number; the samples land in your Drive, the emails in your Gmail as drafts)
 - `sent all` (after you pressed Send yourself)
 - `make a sample for [YouTube link]` (one video, without the list)
 - `connect my Instantly and make the campaign` (only for the 100 dollar method, once your Instantly addresses are warmed up: your new emails then go out through Instantly with their follow-ups, and you press Launch yourself). After that, once you have checked the day's samples: `send them to Instantly`

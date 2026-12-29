@@ -3,7 +3,7 @@
 
 Run it in the folder that holds your list (youtubers.csv, from the finder):
   python outreach.py addresses you@gmail.com [second@gmail.com]   the Gmail addresses you already use (once)
-  python outreach.py today [N]              today's plan, and one draft per email in outbox/<date>/. N = how many new YouTubers (left out: 5 for each address)
+  python outreach.py today [N]              today's plan, and one draft per email in outbox/<date>/. N = how many new YouTubers (left out: 10 for each address)
   python outreach.py skip 3 the reason      new email 3 gets no sample (its video is already heavily edited, two people...): the next YouTuber of the list takes its place
   python outreach.py samples                which samples are ready and where: prints the day's summary, writes outbox/<date>/samples.json
   python outreach.py sent all | 1 3 4       log what you really sent (the numbers from today's plan)
@@ -13,10 +13,10 @@ Add --list FILE for another list, --date YYYY-MM-DD for another day.
 Every new email comes with a sample: the plan gives each new YouTuber's latest video (latest_video_link of the list) and the folder its sample is made in.
 
 The rules it keeps:
-- 5 new emails a day from each address. Two addresses send ten: the next five go from the second one. A number you give ("today 10") takes the place of the 5; the daily limit below still holds.
+- 10 new emails a day from each address. Two addresses send twenty: the next ten go from the second one. A number you give ("today 5") takes the place of the 10; the daily limit below still holds.
 - Follow-ups go out 3 days, 1 week and 3 weeks after the first email, from the address that sent the first email, as a reply to it. Three, then stop.
-- With follow-ups, one address sends at most 20 emails a day in its first month and 30 after. The month counts per address, from the
-  day that address sends its first cold email. Follow-ups go first; new emails that would pass the limit wait for tomorrow.
+- With follow-ups, one address sends at most 30 emails a day. Follow-ups go first; new emails that would pass the limit wait for tomorrow.
+  So the number of new emails changes by day: ten while few follow-ups are due, fewer or none on a day the follow-ups fill the 30.
 - Only addresses you already use. Never make a new Gmail for this.
 - The 100 dollar method: once instantly.py has made your campaign, new emails are planned for Instantly (25 a day unless you give a number) and Instantly sends
   their follow-ups. Follow-ups for the emails you sent from Gmail still come from Gmail.
@@ -25,7 +25,7 @@ import csv, datetime, html, json, re, sys, urllib.request
 from pathlib import Path
 
 if hasattr(sys.stdout, 'reconfigure'): sys.stdout.reconfigure(encoding='utf-8', errors='replace')
-NEW_PER_ADDRESS, FOLLOW_DAYS, CAP_FIRST_MONTH, CAP_AFTER, FIRST_MONTH_DAYS = 5, (3, 7, 21), 20, 30, 30
+NEW_PER_ADDRESS, FOLLOW_DAYS, CAP = 10, (3, 7, 21), 30
 INSTANTLY, INSTANTLY_NEW = 'instantly', 25      # sent_from of an email that went through Instantly, and how many new ones a day on that method
 LOG_COLS = ['date_sent', 'sent_from', 'which_email', 'follow_up_1', 'follow_up_2', 'follow_up_3', 'reply', 'sample_skipped']
 # The emails, word for word from the classroom pages (the sample email and the follow-ups, 25 Dec 2026). Only the [brackets] are filled in.
@@ -53,7 +53,7 @@ def email_of(cell):
     m = re.search(r'[\w.+-]+@[\w-]+(?:\.[\w-]+)+', cell or ''); return m.group(0) if m else ''
 
 
-def cap(first, today): return CAP_FIRST_MONTH if first is None or (today - first).days < FIRST_MONTH_DAYS else CAP_AFTER
+def cap(first, today): return CAP      # one limit for every day (27 Dec 2026); before, 20 in an address's first month
 
 
 def fresh_rows(rows):
@@ -92,7 +92,7 @@ def plan(rows, addresses, today, want=None, instantly=False):
         for share in (-(-want // len(addresses)), want):                             # first an even share each, then whatever room is left
             for a in addresses:
                 k = max(0, min(share - slots[a], room[a] - slots[a], left)); slots[a] += k; left -= k
-        if left: notes.append(f"You asked for {want} new emails. One address sends at most {CAP_FIRST_MONTH} emails a day in its first month and {CAP_AFTER} after, follow-ups included and first, "
+        if left: notes.append(f"You asked for {want} new emails. One address sends at most {CAP} emails a day, follow-ups included and first, "
                               f"so {want - left} new emails today. The other {left} wait for tomorrow.")
     fresh = fresh_rows(rows); asked = sum(slots[a] for a in addresses)
     if instantly:                                                                    # no Gmail address and no Gmail limit: Instantly spreads them over its own addresses
@@ -233,6 +233,8 @@ def sent_cmd(path, today, which):
         if which != ['all'] and str(x['n']) not in which: continue
         r = by.get(x['key'])
         if r is None: print(f"NOTE: {x['channel']} is no longer in the list, not logged"); continue
+        if which == ['all'] and x['kind'] == 'new' and not (Path(x['folder']) / 'sample.mp4').exists():   # a day that stopped early: no sample was made, so nothing was sent
+            print(f"NOTE: {x['channel']}: no sample was made, so it is not logged. It is planned again tomorrow."); continue
         if x['kind'] == 'new': r['date_sent'], r['sent_from'], r['which_email'] = today.isoformat(), x['sent_from'], x['to']
         else:
             k = int(x['kind'][-1]); r[f'follow_up_{k}'] = today.isoformat()
@@ -246,15 +248,15 @@ def check():
     D = datetime.date(2027, 1, 20); ago = lambda n: (D - datetime.timedelta(days=n)).isoformat()
     row = lambda n, **k: dict(dict(channel=f'c{n}', channel_id=f'id{n}', emails=f'x{n}@y.com', latest_video_link=f'https://youtu.be/v{n}', date_sent='', sent_from='', which_email='', follow_up_1='', follow_up_2='', follow_up_3='', reply='', already_contacted=''), **k)
     A, B = 'a@gmail.com', 'b@gmail.com'
-    it, _ = plan([row(n) for n in range(12)], [A, B], D)                       # a fresh list, two addresses: five each, two wait
-    assert [x['sent_from'] for x in it] == [A] * 5 + [B] * 5 and all(x['kind'] == 'new' for x in it)
-    assert len(plan([row(n) for n in range(12)], [A], D)[0]) == 5                # one address: five
+    it, _ = plan([row(n) for n in range(12)], [A, B], D)                       # a fresh list, two addresses: ten from the first, the last two from the second
+    assert [x['sent_from'] for x in it] == [A] * 10 + [B] * 2 and all(x['kind'] == 'new' for x in it)
+    assert len(plan([row(n) for n in range(12)], [A], D)[0]) == 10               # one address: ten
     fu = lambda n, days, **k: row(n, date_sent=ago(days), sent_from=A, **k)
-    it, notes = plan([fu(n, 3) for n in range(15)] + [row(100 + n) for n in range(9)], [A, B], D)   # 15 follow-ups due + 5 new = 20: allowed
-    assert sum(x['kind'] == 'follow-up 1' for x in it) == 15 and sum(x['kind'] == 'new' and x['sent_from'] == A for x in it) == 5 and it[0]['kind'] != 'new'
-    it, notes = plan([fu(n, 3) for n in range(17)] + [row(100 + n) for n in range(9)], [A], D)       # 17 due, limit 20: three new, two wait
+    it, notes = plan([fu(n, 3) for n in range(20)] + [row(100 + n) for n in range(12)], [A, B], D)   # 20 follow-ups due + 10 new = 30: allowed
+    assert sum(x['kind'] == 'follow-up 1' for x in it) == 20 and sum(x['kind'] == 'new' and x['sent_from'] == A for x in it) == 10 and it[0]['kind'] != 'new'
+    it, notes = plan([fu(n, 3) for n in range(27)] + [row(100 + n) for n in range(12)], [A], D)      # 27 due, limit 30: three new, seven wait
     assert sum(x['kind'] == 'new' for x in it) == 3 and any('wait for tomorrow' in n for n in notes)
-    it, _ = plan([fu(0, 40)] + [fu(n, 3) for n in range(1, 27)] + [row(100 + n) for n in range(9)], [A], D)   # after the first month the limit is 30
+    it, _ = plan([fu(0, 40)] + [fu(n, 3) for n in range(1, 27)] + [row(100 + n) for n in range(9)], [A], D)   # an old address has the same limit of 30
     assert sum(x['kind'] != 'new' for x in it) == 27 and sum(x['kind'] == 'new' for x in it) == 3
     it, _ = plan([row(1, date_sent=ago(8), sent_from=B), row(2, date_sent=ago(8), sent_from=B, reply='yes'), row(3, date_sent=ago(30), sent_from=A, follow_up_3=ago(9)),
                   row(4, date_sent=ago(2), sent_from=A), row(5, date_sent=ago(22), sent_from=A, follow_up_1=ago(19), follow_up_2=ago(15))], [A, B], D)
@@ -263,16 +265,25 @@ def check():
     many = [row(n) for n in range(40)]
     assert len(plan(many, [A], D, 10)[0]) == 10                                   # "do ten" from one address: ten
     it, _ = plan(many, [A, B], D, 5); assert [x['sent_from'] for x in it] == [A] * 3 + [B] * 2          # a number is spread over the addresses
-    it, notes = plan(many, [A], D, 30); assert len(it) == 20 and any('other 10 wait' in n for n in notes)   # over the daily limit: said out loud, the rest waits
-    it, notes = plan([fu(n, 3) for n in range(17)] + many, [A], D, 5); assert sum(x['kind'] == 'new' for x in it) == 3 and any('other 2 wait' in n for n in notes)
+    it, notes = plan(many, [A], D, 40); assert len(it) == 30 and any('other 10 wait' in n for n in notes)   # over the daily limit: said out loud, the rest waits
+    it, notes = plan([fu(n, 3) for n in range(27)] + many, [A], D, 5); assert sum(x['kind'] == 'new' for x in it) == 3 and any('other 2 wait' in n for n in notes)
     rows = [row(0, sample_skipped='x'), row(1, latest_video_link=''), row(2), row(3, already_contacted='yes'), row(4)]
     assert fresh_rows(rows) == [2, 4]                                              # skipped, no video link, already contacted: not planned
-    assert slug(dict(channel='AI With Soleyman'), set()) == 'AI-With-Soleyman' and slug(dict(channel='AI With Soleyman'), {'AI-With-Soleyman'}) == 'AI-With-Soleyman-2'
+    assert slug(dict(channel='AI With Someone'), set()) == 'AI-With-Someone' and slug(dict(channel='AI With Someone'), {'AI-With-Someone'}) == 'AI-With-Someone-2'
     assert slug(dict(channel='持械入宋', channel_id='UC12345678abcd'), set()) == 'channel-5678abcd'
     it, _ = plan([row(1, date_sent=ago(8), sent_from=INSTANTLY), row(2, date_sent=ago(8), sent_from=A)] + [row(10 + n) for n in range(30)], [A], D, None, True)
     assert [(x['kind'], x['sent_from']) for x in it[:1]] == [('follow-up 2', A)] and sum(x['kind'] == 'new' and x['sent_from'] == INSTANTLY for x in it) == 25 and len(it) == 26, it[:2]   # Instantly rows get no Gmail follow-up; 25 new
     it, _ = plan([row(10 + n) for n in range(30)], [A], D, 7, True); assert len(it) == 7 and all(x['sent_from'] == INSTANTLY for x in it)
     assert newest_video('id1') == '' and newest_video('') == ''     # not a channel id: no request is made, the list's title is kept
+    import contextlib, io, os, tempfile                              # "sent all" after a day that stopped early: the YouTuber whose sample was never made is not logged
+    with tempfile.TemporaryDirectory() as t, contextlib.redirect_stdout(io.StringIO()):
+        here = os.getcwd(); os.chdir(t)
+        try:
+            write('l.csv', [row(1), row(2)], list(row(1))); Path('outreach.json').write_text(json.dumps(dict(addresses=[A])), encoding='utf-8'); today_cmd('l.csv', D)
+            Path('samples/c1').mkdir(parents=True); Path('samples/c1/sample.mp4').touch(); sent_cmd('l.csv', D, ['all']); got = [r['date_sent'] for r in read('l.csv')[0]]
+            sent_cmd('l.csv', D, ['2']); named = [r['date_sent'] for r in read('l.csv')[0]]
+        finally: os.chdir(here)
+    assert got == [D.isoformat(), ''] and named == [D.isoformat()] * 2, (got, named)   # a number the member names is still logged as said
     print('self-check ok')
 
 

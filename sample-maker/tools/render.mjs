@@ -70,7 +70,9 @@ if (mode === 'where') {
 } else if (mode === 'stills') {
   const out = path.resolve(out0); fs.mkdirSync(out, { recursive: true });
   const p = await open(page);
-  for (const t of a.split(',')) fs.writeFileSync(path.join(out, `${(+t).toFixed(2).padStart(7, '0')}.jpg`), await p.shot(+t, 86));
+  const found = {}, asks = await p.evalJs('typeof window.audit==="function"');      // the page's own list of what is off the frame, over the face or overlapping
+  for (const t of a.split(',')) { fs.writeFileSync(path.join(out, `${(+t).toFixed(2).padStart(7, '0')}.jpg`), await p.shot(+t, 86)); if (asks) { const w = await p.evalJs(`audit(${t})`); if (w.length) found[t] = w; } }
+  fs.writeFileSync(path.join(out, 'audit.json'), JSON.stringify(found));
   p.close();
 } else if (mode === 'video') {
   const out = path.resolve(out0), fps = +(a || 60), workers = +(b || 4);

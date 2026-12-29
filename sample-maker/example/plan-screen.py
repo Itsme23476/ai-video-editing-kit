@@ -11,9 +11,15 @@ SCENES = [
     # 1. their own screen first, a caption inside the first second and a half
     dict(type='screen', tag=(8, 'Excel'), caps=[(9, '[stop] typing totals'), (15, 'click the [cell]')], zoom=[(15, 1.4)]),
     # 2. still the screen: the zoom moves to what they press, then back out
-    dict(type='screen', start=20, caps=[(22, '[Alt] and [equals]'), (27, 'the [sum] is there')], zoom=[(22, 1.5), (30, 1)]),
-    # 3. a short list said in one breath: steps that light up, the camera in the bubble
-    dict(type='steps', start=31, title='It works for [three] things', steps=[(36, 'A column'), (38, 'A row'), (41, 'A whole table')]),
+    dict(type='screen', start=20, zoom=[(22, 1.5), (30, 1)], things=[
+        dict(id='sum', kind='icon', icon='plus', on=22, at=(960, 380), size=300, how='drop', label='Alt and equals', fill=True)], moves=[(27, 'sum', 'good')]),
+    # 3. a short list said in one breath: three things, each cabled to the key as it is said, the camera in the bubble
+    dict(type='motion', start=31, things=[
+        dict(id='sum', kind='icon', icon='plus', on=31, at=(420, 520), size=360, how='cut', fill=True),
+        dict(id='a', kind='icon', icon='chart', on=36, at=(1000, 200), size=220, how='right', label='a column', side='right'),
+        dict(id='b', kind='icon', icon='link', on=38, at=(1000, 520), size=220, how='right', label='a row', side='right'),
+        dict(id='c', kind='icon', icon='box', on=41, at=(1000, 840), size=220, how='right', label='a whole table', side='right')],
+        moves=[(36, 'sum', 'link', 'a'), (38, 'sum', 'link', 'b'), (41, 'sum', 'link', 'c')]),
     # 4. back to the screen between two boards
     dict(type='screen', start=45, caps=[(49, '[five hundred] rows')], zoom=[(49, 1.3)]),
     # 5. a figure they say, counting up on its word

@@ -7,3 +7,4 @@ outbox/
 samples/
 __pycache__/
 .DS_Store
+sample-maker/tools/mac-only/vision

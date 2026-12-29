@@ -24,7 +24,7 @@ Never sign in for the member and never type a password or a code for them. The t
 
 ## Every day
 
-The member starts the day with one sentence: "who do I email today?", or with a number, "take five of these channels and make the sample videos", "do ten". From there you run steps 1 to 3 **without asking anything**: no link, no go-ahead per sample. The list has every YouTuber's latest video; the samples are made from those.
+The member starts the day with one sentence: "who do I email today?", or with a number, "take five of these channels and make the sample videos", "do ten", or with no number, "make as many samples as you can with the usage I have left". From there you run steps 1 to 3 **without asking anything**: no link, no go-ahead per sample. The list has every YouTuber's latest video; the samples are made from those.
 
 **1. `today`** or **`today 10`** (the member's number) prints the plan and writes one draft per email into `outbox/<date>/`. Follow-ups come first, then the new emails. Every new email shows the video its sample is cut from and the folder the sample goes in:
 
@@ -33,7 +33,16 @@ The member starts the day with one sentence: "who do I email today?", or with a 
       sample from https://www.youtube.com/watch?v=...  in  samples/Their-Channel
 ```
 
-Without a number it plans 5 new YouTubers for each address. With a number it plans that many. If the number is over the daily limit, the tool says so in a NOTE: tell the member that sentence as it is, and go on with what is planned.
+Without a number it plans 10 new YouTubers for each address, or fewer when that day's follow-ups leave less room under the daily limit of 30. With a number it plans that many. If the number is over the daily limit, the tool says so in a NOTE: tell the member that sentence as it is, and go on with what is planned.
+
+**"As many as you can with my usage"** is `today` without a number: the most the sending rules allow, which is 10 new for each Gmail address, or what that day's follow-ups leave under the limit of 30. Do not ask for a number. The member's Claude usage can end before the plan does, so on such a day hand over after every sample, not at the end:
+- Fill the follow-up drafts first (step 4), so the first hand-over can put them into Gmail.
+- After each finished sample: fill its draft (step 4), run `samples` (step 3), then `deliver.py all` (step 5). What is already in Gmail is not made twice, and a sample that is not made yet is left out.
+- If you can see how much usage is left and it is nearly used up, or the app warns that the limit is close, do not start another sample.
+- If the limit stopped you in the middle of a sample: when the member comes back, finish that sample and hand it over before anything else.
+- On the 100 dollar method keep the order of that section: nothing is handed over before the member's check.
+
+At the end tell the member how many samples were made (step 6). A YouTuber of the plan who got no sample is planned again tomorrow.
 
 **2. Make the sample of every new email, one after another,** in the order of the plan:
 - Run `doctor` once, before the first sample. Only if something is MISSING do you stop and tell the member.
@@ -89,7 +98,7 @@ Also: the right name, the right video title, and as short as it can be.
 
 **By hand, when the member does not use Composio:** they put each sample in a Drive folder called `samples`, share it so anyone with the link can view it, and paste To, Subject and the draft's text with that link and `preview.gif` into a new Gmail email. A follow-up by hand: open the first email in Sent, click Reply, paste the text, send from the same address.
 
-**`sent all`** (or `sent 1 3 4` for only those numbers) writes today's date and the "sent from" address into the list. Run it only for emails that really went out.
+**`sent all`** (or `sent 1 3 4` for only those numbers) writes today's date and the "sent from" address into the list. Run it only for emails that really went out. `sent all` leaves out a new email whose sample was never made: that YouTuber is planned again the next day.
 
 ## The 100 dollar method: Instantly sends the new emails
 
@@ -115,9 +124,9 @@ Then run `sent all` yourself right away: on this method there is nothing left fo
 
 | Rule | Number |
 |---|---|
-| New emails a day, per address | 5 (two addresses: 10, the next five from the second one). A number from the member takes its place, spread over the addresses |
+| New emails a day, per address | 10 (two addresses: 20, the next ten from the second one). A number from the member takes its place, spread over the addresses |
 | Follow-up 1, 2, 3 | 3 days, 1 week and 3 weeks after the first email, then stop |
-| Most emails a day from one address, follow-ups included | 20 in its first month, 30 after. The month counts per address, from the day that address sends its first cold email |
+| Most emails a day from one address, follow-ups included | 30. So the new emails change by day: ten while few follow-ups are due, fewer or none on a day the follow-ups fill the 30 |
 | When the limit is reached | follow-ups go first; the tool says so and holds the extra new emails for tomorrow |
 | A YouTuber who replied | no more follow-ups (anything typed in `reply` stops them) |
 | A YouTuber whose video gave no sample | marked in the list's `sample_skipped` column and not planned again. Empty that cell to plan them again |
